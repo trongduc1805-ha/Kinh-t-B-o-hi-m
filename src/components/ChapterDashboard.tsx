@@ -188,7 +188,7 @@ export default function ChapterDashboard({
     tone: 'blue' | 'amber' | 'red' | 'green' | 'neutral';
   }> = [
     { mode: 'due', title: 'Câu đến hạn ôn', count: stats.due, tone: 'blue' },
-    { mode: 'unmastered', title: 'Câu chưa thuộc', count: stats.unmastered, tone: 'amber' },
+    { mode: 'unseen', title: 'Câu chưa học', count: stats.unseen, tone: 'amber' },
     { mode: 'wrong', title: 'Câu trả lời sai', count: stats.wrong, tone: 'red' },
     { mode: 'all', title: 'Toàn bộ chương', count: stats.total, tone: 'neutral' },
     { mode: 'level1', title: 'Mức 1 · Rất khó', count: stats.level1, tone: 'red' },

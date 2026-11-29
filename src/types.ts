@@ -56,6 +56,7 @@ export interface SRSScheduleSettings {
 export type SessionMode =
   | 'smart'
   | 'due'
+  | 'unseen'
   | 'unmastered'
   | 'wrong'
   | 'level1'

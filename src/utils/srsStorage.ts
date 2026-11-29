@@ -249,6 +249,8 @@ export function getSessionModeLabel(mode: SessionMode): string {
       return 'Ôn ưu tiên hôm nay';
     case 'due':
       return 'Câu đến hạn ôn';
+    case 'unseen':
+      return 'Câu chưa học';
     case 'unmastered':
       return 'Câu chưa thuộc';
     case 'wrong':
@@ -316,6 +318,12 @@ export function buildSessionQuestions(
         if (a.p!.lastLevel !== b.p!.lastLevel) return a.p!.lastLevel - b.p!.lastLevel;
         return a.p!.nextReviewAt - b.p!.nextReviewAt;
       })
+      .map(({ q }) => q);
+  }
+
+  if (mode === 'unseen') {
+    return withProg
+      .filter(({ p }) => !p)
       .map(({ q }) => q);
   }
 
