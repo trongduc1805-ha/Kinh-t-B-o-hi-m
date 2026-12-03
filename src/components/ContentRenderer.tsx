@@ -100,7 +100,7 @@ const InlineCode: React.FC<{ children: React.ReactNode }> = ({ children }) => (
     className="font-bold font-mono px-1 sm:px-1.5 py-0.5 mx-0.5 rounded shadow-[2px_2px_0px_#121212] text-sm sm:text-base inline-block my-0.5 lg:my-0"
     style={{
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
-      backgroundColor: '#BFDBFE',
+      backgroundColor: '#FEE2E2',
       border: '2px solid #121212',
       color: '#000000',
       whiteSpace: 'pre-wrap',

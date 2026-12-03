@@ -1,7 +1,9 @@
 export interface SourceReference {
   cell_type: string;
-  cell_index: number;
+  cell_index: number | null;
   topic: string;
+  source_answer?: string | null;
+  textbook_section?: string | null;
 }
 
 export interface Question {
@@ -13,13 +15,17 @@ export interface Question {
   knowledge_area?: string;
   content: string;
   options: Record<string, string>;
-  correct_answer: string;
+  correct_answer: string | null;
   explanation?: string;
   source_reference?: SourceReference;
 }
 
 export interface Chapter {
   chapter: number;
+  unitKey?: string;
+  isTopic?: boolean;
+  parentChapter?: number;
+  topicName?: string;
   chapter_title?: string;
   timeLimit?: number; // Time limit in seconds
   knowledge_map?: {
@@ -66,6 +72,7 @@ export type SessionMode =
   | 'all';
 
 export interface SavedChapterSession {
+  unitKey?: string;
   chapterId: number;
   mode: SessionMode;
   modeLabel: string;

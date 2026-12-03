@@ -1,28 +1,28 @@
 {
   "id": "/",
-  "name": "Kinh tế bảo hiểm",
-  "short_name": "KT Bảo Hiểm",
-  "description": "Ôn tập trắc nghiệm và luyện đề môn Kinh tế bảo hiểm theo từng chương",
+  "name": "Tư tưởng Hồ Chí Minh",
+  "short_name": "Tư tưởng HCM",
+  "description": "Ôn tập trắc nghiệm và luyện đề môn Tư tưởng Hồ Chí Minh theo chương và chủ đề",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#1d4ed8",
+  "theme_color": "#b91c1c",
   "background_color": "#ffffff",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "/hcm-pwa-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/hcm-pwa-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/hcm-pwa-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

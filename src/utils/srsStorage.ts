@@ -9,9 +9,10 @@ import {
   SRSScheduleSettings,
 } from '../types';
 
-const PROGRESS_STORAGE_KEY = 'ktbh_srs_progress_v1';
-const SESSIONS_STORAGE_KEY = 'ktbh_srs_sessions_v1';
-const SETTINGS_STORAGE_KEY = 'ktbh_srs_settings_v2';
+const PROGRESS_STORAGE_KEY = 'tthcm_srs_progress_v1';
+const SESSIONS_STORAGE_KEY = 'tthcm_srs_sessions_v1';
+const SETTINGS_STORAGE_KEY = 'tthcm_srs_settings_v1';
+const LEGACY_SETTINGS_STORAGE_KEY = 'ktbh_srs_settings_v2';
 
 // Mặc định gấp cho giai đoạn ôn thi, quy theo phút
 export const DEFAULT_SCHEDULE_SETTINGS: SRSScheduleSettings = {
@@ -26,9 +27,15 @@ export function makeQuestionKey(chapterId: number, questionId: number | string):
   return `${chapterId}_${questionId}`;
 }
 
+export function getUnitSessionKey(unit: Pick<Chapter, 'chapter' | 'unitKey'>): string {
+  return unit.unitKey || `ch_${unit.chapter}`;
+}
+
 export function getScheduleSettings(): SRSScheduleSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(SETTINGS_STORAGE_KEY) ||
+      localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SCHEDULE_SETTINGS;
     const parsed = JSON.parse(raw);
     return {
@@ -213,7 +220,7 @@ export function getChapterStats(chapter: Chapter, now = Date.now()): ChapterStat
   };
 
   (chapter.questions || []).forEach((q) => {
-    const p = map[makeQuestionKey(chapter.chapter, q.id)];
+    const p = map[makeQuestionKey(q.chapterId ?? chapter.chapter, q.id)];
     if (!p) {
       stats.unseen++;
       return;
@@ -243,10 +250,10 @@ export function getChapterStats(chapter: Chapter, now = Date.now()): ChapterStat
   return stats;
 }
 
-export function getSessionModeLabel(mode: SessionMode): string {
+export function getSessionModeLabel(mode: SessionMode, isTopic = false): string {
   switch (mode) {
     case 'smart':
-      return 'Ôn ưu tiên hôm nay';
+      return 'Ôn ưu tiên';
     case 'due':
       return 'Câu đến hạn ôn';
     case 'unseen':
@@ -264,7 +271,7 @@ export function getSessionModeLabel(mode: SessionMode): string {
     case 'level4':
       return 'Mức 4 · Đã thuộc';
     case 'all':
-      return 'Toàn bộ chương';
+      return isTopic ? 'Toàn bộ chủ đề' : 'Toàn bộ chương';
   }
 }
 
@@ -279,7 +286,7 @@ export function buildSessionQuestions(
 
   const withProg = questions.map((q) => ({
     q,
-    p: map[makeQuestionKey(chapter.chapter, q.id)],
+    p: map[makeQuestionKey(q.chapterId ?? chapter.chapter, q.id)],
   }));
 
   if (mode === 'smart') {
@@ -293,12 +300,12 @@ export function buildSessionQuestions(
       })
       .map(({ q }) => q);
 
-    const dueIds = new Set(dueList.map((q) => q.id));
+    const dueIds = new Set(dueList.map((q) => `${q.chapterId ?? chapter.chapter}_${q.id}`));
 
     // 2. Các câu chưa thuộc (mức 1 hoặc bị sai gần nhất dù chưa hết 15p vẫn ưu tiên nếu đến hạn; mức 2-3 chưa đến hạn không ép lặp lại ngay, trừ khi không còn câu đến hạn và không thêm câu mới? Theo yêu cầu 5: "ưu tiên các câu đến hạn ôn và chưa thuộc, sau đó mới đưa thêm câu mới... Những câu chưa đến hạn không cần xuất hiện lại trong phiên thông thường")
     // Tuy nhiên câu mức 1 hoặc câu trả lời sai gần nhất (lastWasWrong) luôn được ưu tiên ôn lại nếu chưa thuộc
     const urgentUnmastered = withProg
-      .filter(({ q, p }) => p && !dueIds.has(q.id) && (p.lastWasWrong || p.lastLevel === 1))
+      .filter(({ q, p }) => p && !dueIds.has(`${q.chapterId ?? chapter.chapter}_${q.id}`) && (p.lastWasWrong || p.lastLevel === 1))
       .sort((a, b) => a.p!.lastReviewedAt - b.p!.lastReviewedAt)
       .map(({ q }) => q);
 
@@ -357,7 +364,7 @@ export function buildSessionQuestions(
 }
 
 // Session Persistence
-function getAllSessions(): Record<number, SavedChapterSession> {
+function getAllSessions(): Record<string, SavedChapterSession> {
   try {
     const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
     if (!raw) return {};
@@ -367,7 +374,7 @@ function getAllSessions(): Record<number, SavedChapterSession> {
   }
 }
 
-function saveAllSessions(sessions: Record<number, SavedChapterSession>): void {
+function saveAllSessions(sessions: Record<string, SavedChapterSession>): void {
   try {
     localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
   } catch (e) {
@@ -375,35 +382,59 @@ function saveAllSessions(sessions: Record<number, SavedChapterSession>): void {
   }
 }
 
-export function getSavedSession(chapterId: number): SavedChapterSession | null {
+function normalizeSessionKey(unitKeyOrChapterId: string | number): string {
+  return typeof unitKeyOrChapterId === 'number' ? `ch_${unitKeyOrChapterId}` : unitKeyOrChapterId;
+}
+
+export function getSavedSession(unitKeyOrChapterId: string | number): SavedChapterSession | null {
   const all = getAllSessions();
-  const s = all[chapterId];
+  const key = normalizeSessionKey(unitKeyOrChapterId);
+  const s = all[key];
   if (!s || !Array.isArray(s.questionIds) || s.questionIds.length === 0) return null;
   return s;
 }
 
 export function saveChapterSession(session: SavedChapterSession): void {
   const all = getAllSessions();
-  all[session.chapterId] = {
+  const key = session.unitKey || `ch_${session.chapterId}`;
+  all[key] = {
     ...session,
+    unitKey: key,
     updatedAt: Date.now(),
   };
   saveAllSessions(all);
 }
 
-export function clearChapterSession(chapterId: number): void {
+export function clearChapterSession(unitKeyOrChapterId: string | number): void {
   const all = getAllSessions();
-  if (all[chapterId]) {
-    delete all[chapterId];
+  const key = normalizeSessionKey(unitKeyOrChapterId);
+  if (all[key]) {
+    delete all[key];
     saveAllSessions(all);
   }
 }
 
-export function resetChapterProgress(chapterId: number): void {
+export function resetChapterProgress(unit: Chapter): void {
   const map = getAllProgress();
   let changed = false;
+
+  if (unit.isTopic) {
+    (unit.questions || []).forEach((q) => {
+      const qKey = makeQuestionKey(q.chapterId ?? unit.chapter, q.id);
+      if (map[qKey]) {
+        delete map[qKey];
+        changed = true;
+      }
+    });
+    if (changed) {
+      saveAllProgress(map);
+    }
+    clearChapterSession(getUnitSessionKey(unit));
+    return;
+  }
+
   Object.keys(map).forEach((key) => {
-    if (map[key].chapterId === chapterId) {
+    if (map[key].chapterId === unit.chapter) {
       delete map[key];
       changed = true;
     }
@@ -411,5 +442,16 @@ export function resetChapterProgress(chapterId: number): void {
   if (changed) {
     saveAllProgress(map);
   }
-  clearChapterSession(chapterId);
+
+  const sessions = getAllSessions();
+  let sessionsChanged = false;
+  Object.keys(sessions).forEach((key) => {
+    if (sessions[key].chapterId === unit.chapter) {
+      delete sessions[key];
+      sessionsChanged = true;
+    }
+  });
+  if (sessionsChanged) {
+    saveAllSessions(sessions);
+  }
 }

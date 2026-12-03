@@ -1,10 +1,13 @@
 import React from 'react';
 import { Chapter } from '../types';
-import { ChevronRight } from 'lucide-react';
-import { getChapterStats, getSavedSession } from '../utils/srsStorage';
+import { getChapterStats, getSavedSession, getUnitSessionKey } from '../utils/srsStorage';
+import { buildTopicUnitsForChapter, getShortChapterName } from '../utils/topicUnits';
+
+export type BrowseMode = 'chapter' | 'topic';
 
 interface Props {
   chapters: Chapter[];
+  browseMode?: BrowseMode;
   onSelectChapter: (chapter: Chapter) => void;
   selectedChapter?: Chapter | null;
   progressVersion?: number;
@@ -12,6 +15,7 @@ interface Props {
 
 export default function ChapterList({
   chapters,
+  browseMode = 'chapter',
   onSelectChapter,
   selectedChapter,
   progressVersion = 0,
@@ -19,22 +23,98 @@ export default function ChapterList({
   const now = Date.now();
   void progressVersion;
 
+  const selectedKey = selectedChapter ? getUnitSessionKey(selectedChapter) : null;
+
+  if (browseMode === 'topic') {
+    return (
+      <div className="flex flex-col w-full space-y-4">
+        {chapters.map((chapter) => {
+          const topicUnits = buildTopicUnitsForChapter(chapter);
+          const shortChTitle = getShortChapterName(chapter.chapter, chapter.chapter_title);
+
+          return (
+            <div key={chapter.chapter} className="flex flex-col">
+              <div className="px-1 pb-1.5 text-[11px] font-semibold tracking-wide text-zinc-500 truncate">
+                {shortChTitle}
+              </div>
+              <nav className="flex flex-col w-full border border-zinc-200 rounded-2xl divide-y divide-zinc-200 bg-white overflow-hidden">
+                {topicUnits.map((topicUnit) => {
+                  const unitKey = getUnitSessionKey(topicUnit);
+                  const isSelected = selectedKey === unitKey;
+                  const stats = getChapterStats(topicUnit, now);
+                  const savedSession = getSavedSession(unitKey);
+
+                  return (
+                    <button
+                      type="button"
+                      key={unitKey}
+                      onClick={() => onSelectChapter(topicUnit)}
+                      className={`w-full text-left px-4 py-3.5 min-h-[56px] cursor-pointer flex items-center justify-between gap-3 transition-colors active:scale-[0.995] ${
+                        isSelected
+                          ? 'bg-[#b91c1c] text-white'
+                          : 'bg-white text-zinc-800 hover:bg-[#fef2f2]/60 active:bg-[#fef2f2]'
+                      }`}
+                    >
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span
+                          className={`text-xs sm:text-sm font-semibold leading-snug line-clamp-2 ${
+                            isSelected ? 'text-white' : 'text-zinc-900'
+                          }`}
+                        >
+                          {topicUnit.topicName}
+                        </span>
+                        <span
+                          className={`text-xs font-medium mt-0.5 tabular-nums truncate ${
+                            isSelected ? 'text-red-100' : 'text-zinc-500'
+                          }`}
+                        >
+                          {stats.mastered}/{stats.total}
+                          {stats.due > 0 && ` · Ôn ${stats.due}`}
+                          {savedSession && ` · Đang dở`}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-xs font-bold tabular-nums shrink-0 ${
+                          isSelected ? 'text-red-100' : 'text-zinc-400'
+                        }`}
+                      >
+                        {stats.total}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          );
+        })}
+
+        {(!chapters || chapters.length === 0) && (
+          <div className="p-6 text-center text-xs font-medium text-zinc-500 border border-zinc-200 rounded-2xl">
+            Chưa có dữ liệu
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <nav className="flex flex-col w-full border border-zinc-200 rounded-xl divide-y divide-zinc-200 bg-white overflow-hidden">
+    <nav className="flex flex-col w-full border border-zinc-200 rounded-2xl divide-y divide-zinc-200 bg-white overflow-hidden">
       {chapters.map((chapter) => {
-        const isSelected = selectedChapter?.chapter === chapter.chapter;
+        const unitKey = getUnitSessionKey(chapter);
+        const isSelected = selectedKey === unitKey;
         const stats = getChapterStats(chapter, now);
-        const savedSession = getSavedSession(chapter.chapter);
+        const savedSession = getSavedSession(unitKey);
+        const shortTitle = getShortChapterName(chapter.chapter, chapter.chapter_title);
 
         return (
           <button
             type="button"
-            key={chapter.chapter}
+            key={unitKey}
             onClick={() => onSelectChapter(chapter)}
-            className={`w-full text-left px-4 py-3.5 cursor-pointer flex items-center justify-between gap-3 transition-colors ${
+            className={`w-full text-left px-4 py-3.5 min-h-[58px] cursor-pointer flex items-center justify-between gap-3 transition-colors active:scale-[0.995] ${
               isSelected
-                ? 'bg-[#1d4ed8] text-white'
-                : 'bg-white text-zinc-800 hover:bg-[#eff6ff]/60 active:bg-[#eff6ff]'
+                ? 'bg-[#b91c1c] text-white'
+                : 'bg-white text-zinc-800 hover:bg-[#fef2f2]/60 active:bg-[#fef2f2]'
             }`}
           >
             <div className="flex flex-col min-w-0 flex-1">
@@ -43,40 +123,33 @@ export default function ChapterList({
                   isSelected ? 'text-white' : 'text-zinc-900'
                 }`}
               >
-                {chapter.chapter_title?.replace(/^CHƯƠNG\s*[IVXLCDM\d]+[\s:\-.]*/i, '')}
+                {shortTitle}
               </span>
               <span
                 className={`text-xs font-medium mt-1 tabular-nums truncate ${
-                  isSelected ? 'text-blue-100' : 'text-zinc-500'
+                  isSelected ? 'text-red-100' : 'text-zinc-500'
                 }`}
               >
-                Thuộc {stats.mastered}/{stats.total}
-                {stats.due > 0 && ` · Đến hạn ${stats.due}`}
-                {savedSession && ` · Đang học dở`}
+                {stats.mastered}/{stats.total}
+                {stats.due > 0 && ` · Ôn ${stats.due}`}
+                {savedSession && ` · Đang dở`}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span
-                className={`text-xs font-bold tabular-nums ${
-                  isSelected ? 'text-blue-100' : 'text-zinc-400'
-                }`}
-              >
-                {stats.total}
-              </span>
-              <ChevronRight
-                className={`w-4 h-4 ${isSelected ? 'text-white' : 'text-zinc-400'}`}
-                strokeWidth={2}
-              />
-            </div>
+            <span
+              className={`text-xs font-bold tabular-nums shrink-0 ${
+                isSelected ? 'text-red-100' : 'text-zinc-400'
+              }`}
+            >
+              {stats.total}
+            </span>
           </button>
         );
       })}
       {(!chapters || chapters.length === 0) && (
-        <div className="p-6 text-center text-xs font-semibold uppercase text-zinc-500">
-          CHƯA CÓ DỮ LIỆU
+        <div className="p-6 text-center text-xs font-medium text-zinc-500">
+          Chưa có dữ liệu
         </div>
       )}
     </nav>
   );
 }
-
