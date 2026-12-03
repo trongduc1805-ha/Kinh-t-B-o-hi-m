@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   decodeAudioDataCompat,
-  getAudioContext,
-  setAmbientAudioSession,
+  ensureAudioContextRunning,
+  getAudioContextGeneration,
+  setPlaybackAudioSession,
   unlockAudio,
 } from './audioManager';
 
@@ -20,8 +21,14 @@ interface TTSApiResponse {
   error?: string;
 }
 
+interface CachedSpeechEntry {
+  base64Chunks: string[];
+  decodedGeneration?: number;
+  decodedBuffers?: AudioBuffer[];
+}
+
 const MAX_CLIENT_CACHE = 60;
-const decodedCache = new Map<string, AudioBuffer[]>();
+const speechCache = new Map<string, CachedSpeechEntry>();
 
 let currentSnapshot: TTSSnapshot = {
   activeId: null,
@@ -43,14 +50,14 @@ function emit(next: TTSSnapshot) {
   listeners.forEach((fn) => fn(currentSnapshot));
 }
 
-function cacheDecodedBuffers(key: string, buffers: AudioBuffer[]) {
-  if (decodedCache.has(key)) {
-    decodedCache.delete(key);
-  } else if (decodedCache.size >= MAX_CLIENT_CACHE) {
-    const oldest = decodedCache.keys().next().value;
-    if (oldest !== undefined) decodedCache.delete(oldest);
+function cacheSpeechEntry(key: string, entry: CachedSpeechEntry) {
+  if (speechCache.has(key)) {
+    speechCache.delete(key);
+  } else if (speechCache.size >= MAX_CLIENT_CACHE) {
+    const oldest = speechCache.keys().next().value;
+    if (oldest !== undefined) speechCache.delete(oldest);
   }
-  decodedCache.set(key, buffers);
+  speechCache.set(key, entry);
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -130,23 +137,20 @@ function setTemporaryError(message: string) {
   }, 3800);
 }
 
-function playBuffers(buffers: AudioBuffer[], id: string, requestId: number) {
-  const ctx = getAudioContext();
-  if (!ctx || buffers.length === 0) {
-    emit({ activeId: null, status: 'idle', error: 'Trình duyệt không hỗ trợ phát âm thanh.' });
-    return;
-  }
-
-  setAmbientAudioSession();
-  if (ctx.state !== 'running') {
-    ctx.resume().catch(() => {});
-  }
+function scheduleBuffersOnRunningContext(
+  ctx: AudioContext,
+  buffers: AudioBuffer[],
+  id: string,
+  requestId: number
+) {
+  setPlaybackAudioSession();
 
   const gain = ctx.createGain();
   gain.gain.value = 1.0;
   gain.connect(ctx.destination);
 
-  let nextStartTime = ctx.currentTime + 0.02;
+  // Use a slightly larger initial lead-in on iOS so audio route activation doesn't clip the first syllable
+  let nextStartTime = ctx.currentTime + 0.04;
   const scheduled: AudioBufferSourceNode[] = [];
 
   buffers.forEach((buffer, index) => {
@@ -172,12 +176,43 @@ function playBuffers(buffers: AudioBuffer[], id: string, requestId: number) {
   emit({ activeId: id, status: 'speaking', error: null });
 }
 
+async function decodeAndPlayChunks(
+  entry: CachedSpeechEntry,
+  id: string,
+  requestId: number
+): Promise<void> {
+  const ctx = await ensureAudioContextRunning('playback');
+  if (activeRequestId !== requestId) return;
+
+  if (ctx && ctx.state === 'running') {
+    const generation = getAudioContextGeneration();
+    let buffers = entry.decodedBuffers;
+
+    if (!buffers || entry.decodedGeneration !== generation) {
+      buffers = await Promise.all(
+        entry.base64Chunks.map((b64) => decodeAudioDataCompat(ctx, base64ToArrayBuffer(b64)))
+      );
+      if (activeRequestId !== requestId) return;
+      entry.decodedBuffers = buffers;
+      entry.decodedGeneration = generation;
+    }
+
+    if (buffers.length > 0) {
+      scheduleBuffersOnRunningContext(ctx, buffers, id, requestId);
+      return;
+    }
+  }
+
+  await playChunksWithFallbackAudio(entry.base64Chunks, id, requestId);
+}
+
 function tryBrowserSpeechFallback(text: string, id: string, requestId: number): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
   }
 
   try {
+    setPlaybackAudioSession();
     const synth = window.speechSynthesis;
     synth.cancel();
 
@@ -219,12 +254,14 @@ async function playChunksWithFallbackAudio(
   id: string,
   requestId: number
 ): Promise<void> {
+  setPlaybackAudioSession();
   emit({ activeId: id, status: 'speaking', error: null });
 
   for (const b64 of base64Chunks) {
     if (activeRequestId !== requestId) return;
     await new Promise<void>((resolve, reject) => {
       const audio = new Audio(`data:audio/mpeg;base64,${b64}`);
+      audio.setAttribute('playsinline', '');
       activeFallbackAudio = audio;
       audio.onended = () => resolve();
       audio.onerror = () => reject(new Error('Audio playback failed'));
@@ -249,7 +286,7 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
   }
 
   stopSpeaking();
-  unlockAudio();
+  unlockAudio('playback');
 
   const requestId = ++activeRequestId;
   if (errorClearTimer) {
@@ -257,10 +294,20 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
     errorClearTimer = null;
   }
 
-  const cached = decodedCache.get(cleaned);
-  if (cached && cached.length > 0) {
-    playBuffers(cached, id, requestId);
-    return;
+  const cached = speechCache.get(cleaned);
+  if (cached && cached.base64Chunks.length > 0) {
+    try {
+      await decodeAndPlayChunks(cached, id, requestId);
+      return;
+    } catch {
+      if (activeRequestId === requestId && tryBrowserSpeechFallback(cleaned, id, requestId)) {
+        return;
+      }
+      if (activeRequestId === requestId) {
+        setTemporaryError('Không thể phát âm thanh trên thiết bị.');
+      }
+      return;
+    }
   }
 
   const controller = new AbortController();
@@ -285,18 +332,9 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
       return;
     }
 
-    const ctx = getAudioContext();
-    if (ctx) {
-      const decodedBuffers = await Promise.all(
-        data.chunks.map((b64) => decodeAudioDataCompat(ctx, base64ToArrayBuffer(b64)))
-      );
-      if (activeRequestId !== requestId) return;
-      cacheDecodedBuffers(cleaned, decodedBuffers);
-      playBuffers(decodedBuffers, id, requestId);
-      return;
-    }
-
-    await playChunksWithFallbackAudio(data.chunks, id, requestId);
+    const entry: CachedSpeechEntry = { base64Chunks: data.chunks };
+    cacheSpeechEntry(cleaned, entry);
+    await decodeAndPlayChunks(entry, id, requestId);
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     if (activeRequestId === requestId) {

@@ -25,13 +25,25 @@ export function useLongPress({
     setIsPressing(false);
   }, []);
 
+  const onTouchStart = useCallback(() => {
+    if (disabled) return;
+    // iOS standalone PWA reliably treats touchstart/touchend as audio user activations
+    unlockAudio('playback');
+  }, [disabled]);
+
+  const onTouchEnd = useCallback(() => {
+    if (disabled) return;
+    unlockAudio('playback');
+    clearTimer();
+  }, [clearTimer, disabled]);
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
       if (disabled) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       // Unlock Web Audio synchronously inside user gesture so delayed async TTS playback works on iOS Safari
-      unlockAudio();
+      unlockAudio('playback');
 
       triggeredRef.current = false;
       startPointRef.current = { x: e.clientX, y: e.clientY };
@@ -84,16 +96,21 @@ export function useLongPress({
     }
   }, []);
 
-  const onContextMenu = useCallback((e: React.MouseEvent) => {
-    // Prevent native touch-hold context menu on press-and-hold TTS targets
-    if (isPressing || triggeredRef.current) {
-      e.preventDefault();
-    }
-  }, [isPressing]);
+  const onContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      // Prevent native touch-hold context menu on press-and-hold TTS targets
+      if (isPressing || triggeredRef.current) {
+        e.preventDefault();
+      }
+    },
+    [isPressing]
+  );
 
   return {
     isPressing,
     handlers: {
+      onTouchStart,
+      onTouchEnd,
       onPointerDown,
       onPointerMove,
       onPointerUp,

@@ -13,7 +13,7 @@ import {
   recordQuestionReview,
   saveChapterSession,
 } from '../utils/srsStorage';
-import { playSFX, setAmbientAudioSession, unlockAudio } from '../utils/audioManager';
+import { playSFX, setPlaybackAudioSession, unlockAudio } from '../utils/audioManager';
 import { getShortChapterName, resolveCorrectAnswer } from '../utils/topicUnits';
 import { speakVietnamese, stopSpeaking, TTSSnapshot, useTTSState } from '../utils/ttsManager';
 import { useLongPress } from '../utils/useLongPress';
@@ -645,7 +645,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
 
     // Play background music if not muted and paused (bypasses browser autoplay block on first gesture)
     if (audioRef.current && !isMuted && audioRef.current.paused) {
-      setAmbientAudioSession();
+      setPlaybackAudioSession();
       audioRef.current.play().catch(() => {});
     }
 
@@ -1106,7 +1106,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                         if (nextMuted) {
                           audioRef.current.pause();
                         } else {
-                          setAmbientAudioSession();
+                          setPlaybackAudioSession();
                           audioRef.current.muted = false;
                           audioRef.current.volume = volume;
                           audioRef.current.play().catch(() => {});
@@ -1569,16 +1569,16 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
 
   const [currentSong] = useState('/song.mp3');
 
-  // Synchronize audio with mute/volume state and play background music without interrupting external players
+  // Synchronize audio with mute/volume state and gently duck music while TTS reads aloud
   useEffect(() => {
     const audioEl = audioRef.current;
     if (!audioEl) return;
 
-    audioEl.volume = volume;
+    audioEl.volume = tts.status !== 'idle' ? Math.min(volume, 0.04) : volume;
     if (isMuted) {
       audioEl.pause();
     } else {
-      setAmbientAudioSession();
+      setPlaybackAudioSession();
       const playPromise = audioEl.play();
       if (playPromise !== undefined) {
         playPromise.catch(() => {
@@ -1586,14 +1586,14 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
         });
       }
     }
-  }, [isMuted, volume, currentSong]);
+  }, [isMuted, volume, currentSong, tts.status]);
 
-  // Handle gestures & app foregrounding (iOS Home Screen PWA & switching back from Spotify)
+  // Handle gestures & app foregrounding (iOS Home Screen PWA & switching back from another app)
   useEffect(() => {
     const resumeBgAudioIfEnabled = () => {
-      unlockAudio();
+      unlockAudio('playback');
       if (audioRef.current && !isMuted && audioRef.current.paused) {
-        setAmbientAudioSession();
+        setPlaybackAudioSession();
         audioRef.current.play().catch(() => {});
       }
     };
