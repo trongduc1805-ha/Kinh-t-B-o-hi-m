@@ -5,10 +5,13 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Volume2,
 } from 'lucide-react';
 import { ContentRenderer } from './ContentRenderer';
 import { getShortChapterName, resolveCorrectAnswer } from '../utils/topicUnits';
 import { playSFX, unlockAudio } from '../utils/audioManager';
+import { speakVietnamese, stopSpeaking, useTTSState } from '../utils/ttsManager';
+import { useLongPress } from '../utils/useLongPress';
 
 interface Props {
   topic: Chapter;
@@ -33,6 +36,8 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
   const [unknownIds, setUnknownIds] = useState<Set<string>>(() => new Set());
   const [isCompleted, setIsCompleted] = useState(false);
 
+  const tts = useTTSState();
+
   useEffect(() => {
     setDeck(initialDeck);
     setCurrentIndex(0);
@@ -42,9 +47,42 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
     setIsCompleted(false);
   }, [initialDeck]);
 
+  useEffect(() => {
+    stopSpeaking();
+  }, [currentIndex, isCompleted, isFlipped]);
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, []);
+
   const total = deck.length;
   const currentCard = !isCompleted && total > 0 ? deck[currentIndex] : null;
   const getCardKey = (q: Question) => `${q.chapterId ?? topic.chapter}_${q.id}`;
+
+  const handleCardLongPress = useCallback(() => {
+    if (!currentCard) return;
+    const key = getCardKey(currentCard);
+    if (!isFlipped) {
+      const prompt = parseQuestionPrompt(currentCard.content);
+      speakVietnamese(prompt, `fc_front_${key}`);
+    } else {
+      const correctKey = resolveCorrectAnswer(currentCard);
+      const correctText =
+        currentCard.options?.[correctKey] ||
+        Object.entries(currentCard.options || {}).find(
+          ([k]) => k.toUpperCase() === correctKey
+        )?.[1] ||
+        correctKey;
+      const explanation = currentCard.explanation?.trim() || '';
+      const textToRead = explanation ? `${correctText}. ${explanation}` : correctText;
+      speakVietnamese(textToRead, `fc_back_${key}`);
+    }
+  }, [currentCard, isFlipped, topic.chapter]);
+
+  const cardLongPress = useLongPress({
+    onLongPress: handleCardLongPress,
+    disabled: isCompleted || !currentCard,
+  });
 
   const handleFlip = useCallback(() => {
     unlockAudio();
@@ -141,6 +179,7 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
   }, [isCompleted, currentCard, currentIndex, total, isFlipped, handleFlip, goToIndex, handleMark]);
 
   const handleLaunchTest = () => {
+    stopSpeaking();
     const shuffled = [...initialDeck].sort(() => Math.random() - 0.5);
     onStartTest(shuffled);
   };
@@ -274,6 +313,7 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
         </motion.div>
       ) : (
         currentCard && (() => {
+          const cardKey = getCardKey(currentCard);
           const correctKey = resolveCorrectAnswer(currentCard);
           const correctText =
             currentCard.options?.[correctKey] ||
@@ -284,12 +324,21 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
 
           const prompt = parseQuestionPrompt(currentCard.content);
           const hasExplanation = Boolean(currentCard.explanation && currentCard.explanation.trim() !== '');
+          const isFrontTTSActive = tts.activeId === `fc_front_${cardKey}` && tts.status !== 'idle';
+          const isBackTTSActive = tts.activeId === `fc_back_${cardKey}` && tts.status !== 'idle';
+          const isAnyCardTTSActive = isFrontTTSActive || isBackTTSActive;
 
           return (
             <div>
+              {tts.error && (
+                <div className="mb-3 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-medium">
+                  {tts.error}
+                </div>
+              )}
+
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={`${getCardKey(currentCard)}_${currentIndex}`}
+                  key={`${cardKey}_${currentIndex}`}
                   initial={{ opacity: 0, x: 14 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -14 }}
@@ -298,11 +347,12 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
                 >
                   <motion.div
                     onClick={handleFlip}
+                    {...cardLongPress.handlers}
                     animate={{ rotateY: isFlipped ? 180 : 0 }}
                     whileTap={{ scale: 0.992 }}
                     transition={{ duration: 0.42, ease: APPLE_EASE }}
                     style={{ transformStyle: 'preserve-3d' }}
-                    className="grid cursor-pointer select-none"
+                    className="grid cursor-pointer touch-callout-none"
                   >
                     {/* Front Face */}
                     <div
@@ -311,8 +361,26 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
                         WebkitBackfaceVisibility: 'hidden',
                         pointerEvents: isFlipped ? 'none' : 'auto',
                       }}
-                      className="col-start-1 row-start-1 min-h-[250px] sm:min-h-[300px] border border-zinc-200 rounded-2xl bg-white p-6 sm:p-8 flex items-center"
+                      className={`col-start-1 row-start-1 min-h-[250px] sm:min-h-[300px] border rounded-2xl bg-white p-6 sm:p-8 flex flex-col justify-center relative transition-colors ${
+                        isFrontTTSActive || cardLongPress.isPressing
+                          ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/20'
+                          : 'border-zinc-200'
+                      }`}
                     >
+                      {isFrontTTSActive && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            stopSpeaking();
+                          }}
+                          className="self-start mb-3 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
+                        </button>
+                      )}
                       <div className="text-base sm:text-lg font-semibold leading-relaxed text-zinc-900 w-full">
                         <ContentRenderer content={prompt} />
                       </div>
@@ -326,11 +394,31 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
                         transform: 'rotateY(180deg)',
                         pointerEvents: isFlipped ? 'auto' : 'none',
                       }}
-                      className="col-start-1 row-start-1 min-h-[250px] sm:min-h-[300px] border border-[#fecaca] rounded-2xl bg-white p-6 sm:p-8 flex flex-col justify-center"
+                      className={`col-start-1 row-start-1 min-h-[250px] sm:min-h-[300px] border rounded-2xl bg-white p-6 sm:p-8 flex flex-col justify-center relative transition-colors ${
+                        isBackTTSActive || cardLongPress.isPressing
+                          ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/20'
+                          : 'border-[#fecaca]'
+                      }`}
                     >
-                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#b91c1c] mb-2.5">
-                        <Check strokeWidth={2.5} className="w-3.5 h-3.5" />
-                        <span>Đáp án</span>
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#b91c1c]">
+                          <Check strokeWidth={2.5} className="w-3.5 h-3.5" />
+                          <span>Đáp án</span>
+                        </div>
+                        {isBackTTSActive && (
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              stopSpeaking();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="text-base sm:text-lg font-bold leading-relaxed text-zinc-900">
@@ -346,6 +434,12 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
                   </motion.div>
                 </motion.div>
               </AnimatePresence>
+
+              {isAnyCardTTSActive && (
+                <div className="sr-only" aria-live="polite">
+                  {tts.status === 'loading' ? 'Đang tải âm thanh tiếng Việt' : 'Đang đọc thẻ'}
+                </div>
+              )}
 
               {/* Action & Stepper Controls */}
               <div className="mt-4 space-y-3">

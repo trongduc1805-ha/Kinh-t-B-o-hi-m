@@ -30,7 +30,7 @@ export function setAmbientAudioSession(): void {
   }
 }
 
-function getAudioContext(): AudioContext | null {
+export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ||
@@ -42,7 +42,7 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-function decodeAudioDataCompat(ctx: AudioContext, arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
+export function decodeAudioDataCompat(ctx: AudioContext, arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
   return new Promise((resolve, reject) => {
     try {
       const maybePromise = ctx.decodeAudioData(

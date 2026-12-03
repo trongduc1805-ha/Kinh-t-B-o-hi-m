@@ -15,6 +15,8 @@ import {
 } from '../utils/srsStorage';
 import { playSFX, setAmbientAudioSession, unlockAudio } from '../utils/audioManager';
 import { getShortChapterName, resolveCorrectAnswer } from '../utils/topicUnits';
+import { speakVietnamese, stopSpeaking, TTSSnapshot, useTTSState } from '../utils/ttsManager';
+import { useLongPress } from '../utils/useLongPress';
 
 interface Props {
   chapter: Chapter;
@@ -75,6 +77,140 @@ const createDefaultSessionMeta = (total: number, studySession?: SavedChapterSess
   startedAt: studySession?.startedAt || Date.now(),
 });
 
+interface HoldToReadOptionButtonProps {
+  key?: string | number;
+  optionKey: string;
+  text: string;
+  speechId: string;
+  tts: TTSSnapshot;
+  buttonClass: string;
+  circleClass: string;
+  textClass: string;
+  isLocked: boolean;
+  onSelect: () => void;
+  rightIcon?: React.ReactNode;
+}
+
+function HoldToReadOptionButton({
+  optionKey,
+  text,
+  speechId,
+  tts,
+  buttonClass,
+  circleClass,
+  textClass,
+  isLocked,
+  onSelect,
+  rightIcon,
+}: HoldToReadOptionButtonProps) {
+  const isActiveTTS = tts.activeId === speechId && tts.status !== 'idle';
+
+  const longPress = useLongPress({
+    onLongPress: () => {
+      speakVietnamese(`${optionKey}. ${text}`, speechId);
+    },
+  });
+
+  const activeStyle = isActiveTTS
+    ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/25'
+    : longPress.isPressing
+    ? 'ring-1 ring-[#b91c1c]/30 bg-[#fef2f2]/40'
+    : '';
+
+  return (
+    <button
+      type="button"
+      aria-disabled={isLocked}
+      className={`${buttonClass} touch-callout-none ${activeStyle}`}
+      {...longPress.handlers}
+      onClick={() => {
+        if (!isLocked) onSelect();
+      }}
+    >
+      <span className={circleClass}>{optionKey}</span>
+      <span className={textClass}>{text}</span>
+
+      {isActiveTTS && (
+        <span
+          role="button"
+          tabIndex={0}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            stopSpeaking();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              stopSpeaking();
+            }
+          }}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold shrink-0 ml-auto cursor-pointer"
+        >
+          <Volume2 className="w-3 h-3" />
+          <span>{tts.status === 'loading' ? 'Đang tải...' : 'Dừng'}</span>
+        </span>
+      )}
+
+      {!isActiveTTS && rightIcon}
+    </button>
+  );
+}
+
+interface HoldToReadExplanationProps {
+  speechId: string;
+  explanationText: string;
+  tts: TTSSnapshot;
+}
+
+function HoldToReadExplanation({ speechId, explanationText, tts }: HoldToReadExplanationProps) {
+  const isActiveTTS = tts.activeId === speechId && tts.status !== 'idle';
+
+  const longPress = useLongPress({
+    onLongPress: () => {
+      speakVietnamese(explanationText, speechId);
+    },
+  });
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+      {...longPress.handlers}
+      className={`mt-4 bg-[#fef2f2] border p-3.5 sm:p-4 rounded-xl touch-callout-none transition-colors ${
+        isActiveTTS || longPress.isPressing
+          ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/20'
+          : 'border-[#fecaca]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="text-xs font-bold uppercase tracking-wider text-[#b91c1c]">
+          Giải thích
+        </div>
+        {isActiveTTS && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              stopSpeaking();
+            }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-white text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
+          >
+            <Volume2 className="w-3 h-3" />
+            <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
+          </button>
+        )}
+      </div>
+      <div className="text-xs sm:text-sm leading-relaxed text-zinc-800">
+        <ContentRenderer content={explanationText} />
+      </div>
+    </motion.div>
+  );
+}
+
 export default function Quiz({ chapter, onBack, studySession, onProgressUpdated }: Props) {
   const isAutoExamMode = false;
   const isMockExamMode = chapter.chapter === 999 || chapter.chapter === 1000;
@@ -84,6 +220,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   const [mockExamIndex, setMockExamIndex] = useState(0);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isMobileGridOpen, setIsMobileGridOpen] = useState(false);
+  const tts = useTTSState();
 
   // The queue of questions to answer
   const [queue, setQueue] = useState<Question[]>([]);
@@ -111,6 +248,23 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   };
 
   const { mainQuestion, otherWays } = parseQuestionText(currentQuestion?.content || "");
+
+  const currentQuestionSpeechId = currentQuestion ? `q_${getItemKey(currentQuestion)}` : '';
+  const questionLongPress = useLongPress({
+    onLongPress: () => {
+      if (!currentQuestion) return;
+      speakVietnamese(mainQuestion, `q_${getItemKey(currentQuestion)}`);
+    },
+    disabled: !currentQuestion,
+  });
+
+  useEffect(() => {
+    stopSpeaking();
+  }, [currentQuestion?.id, currentQuestion?.chapterId, mockExamIndex, isSubmitted]);
+
+  useEffect(() => {
+    return () => stopSpeaking();
+  }, []);
 
   useEffect(() => {
     setShowOtherWays(false);
@@ -282,6 +436,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   }, []);
 
   const handleBackClick = () => {
+    stopSpeaking();
     if (!isExamMode && queue.length > 0) {
       saveChapterSession({
         unitKey,
@@ -1009,6 +1164,12 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                 </div>
               </div>
 
+              {tts.error && (
+                <div className="mb-3 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-medium">
+                  {tts.error}
+                </div>
+              )}
+
               {/* Question Surface (Flat on mobile, minimal 1px border on desktop) */}
               <AnimatePresence mode="wait">
                 <motion.div
@@ -1019,34 +1180,65 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                   className="py-2 sm:p-6 sm:border sm:border-zinc-200 sm:rounded-2xl bg-white text-text-primary"
                 >
-                  <div className="mb-4 sm:mb-5">
-                    <div className="text-xs font-bold text-[#b91c1c] tabular-nums mb-1.5">
-                      Câu {isMockExamMode ? mockExamIndex + 1 : currentQuestion.id}
-                    </div>
-                    <h1 className="font-semibold text-sm sm:text-base leading-relaxed text-zinc-900">
-                      <ContentRenderer content={mainQuestion} className="inline" />
-                      {otherWays && (
-                        <button 
-                          onClick={() => setShowOtherWays(!showOtherWays)}
-                          className="inline-flex items-center justify-center ml-1.5 text-zinc-400 hover:text-[#b91c1c] align-middle cursor-pointer"
-                          title="Xem các cách hỏi khác"
-                        >
-                          <HelpCircle strokeWidth={2} className="w-4 h-4" />
-                        </button>
-                      )}
-                    </h1>
-                    
-                    {showOtherWays && otherWays && (
-                      <div className="mt-3 bg-[#fef2f2] border border-[#fecaca] p-3 text-xs sm:text-sm text-zinc-700 rounded-xl">
-                        <p className="font-bold mb-1">Các cách hỏi khác:</p>
-                        <ul className="space-y-1 list-disc list-inside marker:text-[#b91c1c]">
-                          {otherWays.map((way, idx) => (
-                            <li key={idx} className="leading-snug"><ContentRenderer content={way} className="inline" /></li>
-                          ))}
-                        </ul>
+                  {(() => {
+                    const isQuestionTTSActive =
+                      tts.activeId === currentQuestionSpeechId && tts.status !== 'idle';
+                    return (
+                      <div
+                        {...questionLongPress.handlers}
+                        className={`mb-4 sm:mb-5 touch-callout-none rounded-xl transition-colors ${
+                          isQuestionTTSActive || questionLongPress.isPressing
+                            ? 'bg-[#fef2f2]/60 ring-1 ring-[#b91c1c]/25 p-2.5 -m-2.5'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <div className="text-xs font-bold text-[#b91c1c] tabular-nums">
+                            Câu {isMockExamMode ? mockExamIndex + 1 : currentQuestion.id}
+                          </div>
+                          {isQuestionTTSActive && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                stopSpeaking();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
+                            </button>
+                          )}
+                        </div>
+                        <h1 className="font-semibold text-sm sm:text-base leading-relaxed text-zinc-900">
+                          <ContentRenderer content={mainQuestion} className="inline" />
+                          {otherWays && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={() => setShowOtherWays(!showOtherWays)}
+                              className="inline-flex items-center justify-center ml-1.5 text-zinc-400 hover:text-[#b91c1c] align-middle cursor-pointer"
+                              title="Xem các cách hỏi khác"
+                            >
+                              <HelpCircle strokeWidth={2} className="w-4 h-4" />
+                            </button>
+                          )}
+                        </h1>
+
+                        {showOtherWays && otherWays && (
+                          <div className="mt-3 bg-[#fef2f2] border border-[#fecaca] p-3 text-xs sm:text-sm text-zinc-700 rounded-xl">
+                            <p className="font-bold mb-1">Các cách hỏi khác:</p>
+                            <ul className="space-y-1 list-disc list-inside marker:text-[#b91c1c]">
+                              {otherWays.map((way, idx) => (
+                                <li key={idx} className="leading-snug"><ContentRenderer content={way} className="inline" /></li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                   {/* Answer Options */}
                   <div className="space-y-2.5">
@@ -1056,6 +1248,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                       const isSelected = selectedOption === key;
                       const correctKey = resolveCorrectAnswer(currentQuestion);
                       const isCorrectAnswerOption = key.toUpperCase() === correctKey;
+                      const isLocked = isMockExamMode ? false : !!selectedOption;
                       
                       let buttonClass = "w-full text-left px-3.5 py-3 min-h-[50px] rounded-2xl transition-all duration-150 ease-out active:scale-[0.985] flex items-center gap-3 group cursor-pointer select-none border ";
                       let circleClass = "w-7 h-7 sm:w-8 sm:h-8 border flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 rounded-full transition-colors duration-150 ";
@@ -1086,7 +1279,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                             circleClass += "border-green-500 bg-green-500 text-white";
                             textClass += "text-green-900 font-semibold";
                           } else {
-                            buttonClass += "border-zinc-200 opacity-45 pointer-events-none bg-zinc-50";
+                            buttonClass += "border-zinc-200 opacity-45 bg-zinc-50";
                             circleClass += "border-zinc-200 text-zinc-400 bg-white";
                             textClass += "text-zinc-400";
                           }
@@ -1097,46 +1290,40 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                         textClass += "text-zinc-900";
                       }
 
+                      const rightIcon = !isExamMode && selectedOption && isCorrectAnswerOption
+                        ? <Check strokeWidth={2.5} className="w-4 h-4 text-green-600 shrink-0 ml-auto" />
+                        : !isExamMode && selectedOption && isSelected && !isCorrect
+                        ? <X strokeWidth={2.5} className="w-4 h-4 text-red-600 shrink-0 ml-auto" />
+                        : undefined;
+
                       return (
-                        <button 
-                          key={key} 
-                          className={buttonClass}
-                          onClick={() => handleSelectOption(key)}
-                          disabled={isMockExamMode ? false : !!selectedOption}
-                        >
-                          <span className={circleClass}>{key}</span>
-                          <span className={textClass}>{String(text)}</span>
-                          
-                          {!isExamMode && selectedOption && isCorrectAnswerOption && (
-                            <Check strokeWidth={2.5} className="w-4 h-4 text-green-600 shrink-0 ml-auto" />
-                          )}
-                          {!isExamMode && selectedOption && isSelected && !isCorrect && (
-                            <X strokeWidth={2.5} className="w-4 h-4 text-red-600 shrink-0 ml-auto" />
-                          )}
-                        </button>
+                        <HoldToReadOptionButton
+                          key={key}
+                          optionKey={key}
+                          text={String(text)}
+                          speechId={`opt_${getItemKey(currentQuestion)}_${key}`}
+                          tts={tts}
+                          buttonClass={buttonClass}
+                          circleClass={circleClass}
+                          textClass={textClass}
+                          isLocked={isLocked}
+                          onSelect={() => handleSelectOption(key)}
+                          rightIcon={rightIcon}
+                        />
                       );
                     })}
                   </div>
 
                   {!isExamMode && selectedOption && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-                      className="mt-4 bg-[#fef2f2] border border-[#fecaca] p-3.5 sm:p-4 rounded-xl"
-                    >
-                      <div className="text-xs font-bold uppercase tracking-wider text-[#b91c1c] mb-1">
-                        Giải thích
-                      </div>
-                      <div className="text-xs sm:text-sm leading-relaxed text-zinc-800">
-                        <ContentRenderer 
-                          content={(currentQuestion.explanation && currentQuestion.explanation.trim() !== "") 
-                            ? currentQuestion.explanation 
-                            : `Đáp án đúng: ${resolveCorrectAnswer(currentQuestion)}.`
-                          } 
-                        />
-                      </div>
-                    </motion.div>
+                    <HoldToReadExplanation
+                      speechId={`exp_${getItemKey(currentQuestion)}`}
+                      explanationText={
+                        currentQuestion.explanation && currentQuestion.explanation.trim() !== ''
+                          ? currentQuestion.explanation
+                          : `Đáp án đúng: ${resolveCorrectAnswer(currentQuestion)}.`
+                      }
+                      tts={tts}
+                    />
                   )}
 
                   <div ref={feedbackRef} />
