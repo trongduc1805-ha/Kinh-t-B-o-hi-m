@@ -259,8 +259,23 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   });
 
   useEffect(() => {
-    stopSpeaking();
-  }, [currentQuestion?.id, currentQuestion?.chapterId, mockExamIndex, isSubmitted]);
+    if (!currentQuestion || isSubmitted) {
+      stopSpeaking();
+      return;
+    }
+
+    const { mainQuestion: textToRead } = parseQuestionText(currentQuestion.content || '');
+    if (textToRead) {
+      void speakVietnamese(textToRead, `q_${getItemKey(currentQuestion)}`, {
+        toggle: false,
+        auto: true,
+      });
+    }
+
+    return () => {
+      stopSpeaking();
+    };
+  }, [currentQuestion, mockExamIndex, isSubmitted]);
 
   useEffect(() => {
     return () => stopSpeaking();
@@ -529,6 +544,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   }, [isMockExamMode, isSubmitted, queue, examAnswers]);
 
   const handleNext = (isAnswerCorrect: boolean) => {
+    stopSpeaking();
     if (autoAdvanceTimerRef.current) {
       clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
@@ -567,6 +583,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
 
   const handleRateQuestion = (level: MemoryLevel) => {
     if (!currentQuestion || isCorrect === null || isExamMode) return;
+    stopSpeaking();
 
     const effectiveLevel: MemoryLevel = !isCorrect && level > 2 ? 1 : level;
     const qChapterId = currentQuestion.chapterId ?? chapter.chapter;
@@ -684,6 +701,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
     setIsCorrect(isAnswerCorrect);
 
       if (isAnswerCorrect) {
+        if (!isExamMode) {
+          stopSpeaking();
+        }
         const newStreak = streak + 1;
         setStreak(newStreak);
         setMaxStreak(prev => Math.max(prev, newStreak));
@@ -710,7 +730,20 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
         setStreak(0);
         
         if (!isSFXMuted) {
-          playSFX('wrong', 1.0);
+          playSFX('wrong', 0.55);
+        }
+
+        if (!isExamMode) {
+          const matchedEntry = Object.entries(currentQuestion.options || {}).find(
+            ([k]) => k.toUpperCase() === correctKey
+          );
+          const resolvedKey = matchedEntry?.[0] || correctKey;
+          const correctText = matchedEntry?.[1];
+          if (correctText) {
+            void speakVietnamese(`${resolvedKey}. ${correctText}`, `opt_${itemKey}_${resolvedKey}`, {
+              toggle: false,
+            });
+          }
         }
         
         setExamWrongQuestions(prev => {

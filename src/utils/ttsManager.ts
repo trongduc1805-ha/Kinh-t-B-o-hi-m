@@ -275,13 +275,20 @@ async function playChunksWithFallbackAudio(
   }
 }
 
-export async function speakVietnamese(rawText: string, id: string): Promise<void> {
+export async function speakVietnamese(
+  rawText: string,
+  id: string,
+  options?: { toggle?: boolean; auto?: boolean }
+): Promise<void> {
+  const shouldToggle = options?.toggle ?? true;
+  const isAuto = options?.auto ?? false;
   const cleaned = cleanTextForSpeech(rawText);
   if (!cleaned) return;
 
-  // Toggle off if the same item is currently speaking or loading
   if (currentSnapshot.activeId === id && currentSnapshot.status !== 'idle') {
-    stopSpeaking();
+    if (shouldToggle) {
+      stopSpeaking();
+    }
     return;
   }
 
@@ -299,7 +306,13 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
     try {
       await decodeAndPlayChunks(cached, id, requestId);
       return;
-    } catch {
+    } catch (err: unknown) {
+      if (isAuto && err instanceof DOMException && err.name === 'NotAllowedError') {
+        if (activeRequestId === requestId) {
+          emit({ activeId: null, status: 'idle', error: null });
+        }
+        return;
+      }
       if (activeRequestId === requestId && tryBrowserSpeechFallback(cleaned, id, requestId)) {
         return;
       }
@@ -328,7 +341,11 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
 
     if (!res.ok || !Array.isArray(data.chunks) || data.chunks.length === 0) {
       if (tryBrowserSpeechFallback(cleaned, id, requestId)) return;
-      setTemporaryError(data.error || 'Không thể đọc văn bản lúc này.');
+      if (!isAuto) {
+        setTemporaryError(data.error || 'Không thể đọc văn bản lúc này.');
+      } else {
+        emit({ activeId: null, status: 'idle', error: null });
+      }
       return;
     }
 
@@ -338,8 +355,16 @@ export async function speakVietnamese(rawText: string, id: string): Promise<void
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     if (activeRequestId === requestId) {
+      if (isAuto && err instanceof DOMException && err.name === 'NotAllowedError') {
+        emit({ activeId: null, status: 'idle', error: null });
+        return;
+      }
       if (tryBrowserSpeechFallback(cleaned, id, requestId)) return;
-      setTemporaryError('Lỗi kết nối dịch vụ đọc tiếng Việt.');
+      if (!isAuto) {
+        setTemporaryError('Lỗi kết nối dịch vụ đọc tiếng Việt.');
+      } else {
+        emit({ activeId: null, status: 'idle', error: null });
+      }
     }
   } finally {
     if (activeAbortController === controller) {
