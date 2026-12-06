@@ -928,7 +928,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                 onClick={handleBackClick}
                 className="btn-primary w-full sm:w-auto px-5 py-2.5 min-h-[44px] text-xs font-semibold"
               >
-                {isExamMode ? 'Chọn lại' : chapter.isTopic ? 'Quay về chủ đề' : 'Quay về chương'}
+                {isExamMode ? 'Chọn lại' : chapter.isTopic ? 'Quay về cụm' : 'Quay về chương'}
               </button>
               <button 
                 onClick={() => {

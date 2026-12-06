@@ -13,6 +13,10 @@ export interface Question {
   bloom_level?: string;
   question_type?: string;
   knowledge_area?: string;
+  cluster_id?: string;
+  cluster_title?: string;
+  cluster_order?: number;
+  order_in_cluster?: number;
   content: string;
   options: Record<string, string>;
   correct_answer: string | null;
@@ -25,6 +29,7 @@ export interface Chapter {
   unitKey?: string;
   isTopic?: boolean;
   parentChapter?: number;
+  clusterId?: string;
   topicName?: string;
   chapter_title?: string;
   timeLimit?: number; // Time limit in seconds

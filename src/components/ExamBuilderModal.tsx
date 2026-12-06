@@ -157,7 +157,7 @@ export default function ExamBuilderModal({ chapters, onStartExam, onClose }: Pro
                       className="absolute inset-0 bg-white rounded-lg border border-zinc-200 -z-10"
                     />
                   )}
-                  {mode === 'chapter' ? 'Theo chương' : 'Theo chủ đề'}
+                  {mode === 'chapter' ? 'Theo chương' : 'Theo cụm'}
                 </button>
               );
             })}

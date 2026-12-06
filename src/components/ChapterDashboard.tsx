@@ -98,7 +98,7 @@ export default function ChapterDashboard({
   );
 
   const displayTitle = chapter.isTopic
-    ? chapter.topicName || chapter.chapter_title || 'Chủ đề'
+    ? chapter.topicName || chapter.chapter_title || 'Cụm'
     : getShortChapterName(chapter.chapter, chapter.chapter_title);
 
   const launchMode = (mode: SessionMode, customLimit = newLimit) => {
@@ -196,7 +196,7 @@ export default function ChapterDashboard({
     { mode: 'wrong', title: 'Câu trả lời sai', count: stats.wrong, tone: 'red' },
     {
       mode: 'all',
-      title: chapter.isTopic ? 'Toàn bộ chủ đề' : 'Toàn bộ chương',
+      title: chapter.isTopic ? 'Toàn bộ cụm' : 'Toàn bộ chương',
       count: stats.total,
       tone: 'neutral',
     },
@@ -401,7 +401,7 @@ export default function ChapterDashboard({
       {!chapter.isTopic && topicUnits.length > 0 && onSelectTopic && (
         <div className="pb-4">
           <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-2">
-            Chủ đề
+            Cụm ({topicUnits.length})
           </div>
           <div className="border border-zinc-200 rounded-2xl divide-y divide-zinc-200 bg-white overflow-hidden">
             {topicUnits.map((topicUnit) => {
@@ -441,13 +441,13 @@ export default function ChapterDashboard({
             onClick={() => setConfirmResetChapter(true)}
             className="text-xs font-medium text-zinc-400 hover:text-red-600 py-1.5 transition-colors cursor-pointer"
           >
-            {chapter.isTopic ? 'Đặt lại tiến độ chủ đề' : 'Đặt lại tiến độ phần này'}
+            {chapter.isTopic ? 'Đặt lại tiến độ cụm' : 'Đặt lại tiến độ phần này'}
           </button>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-red-600">
               {chapter.isTopic
-                ? 'Xóa tiến độ chủ đề này?'
+                ? 'Xóa tiến độ cụm này?'
                 : 'Xóa tiến độ phần này?'}
             </span>
             <button

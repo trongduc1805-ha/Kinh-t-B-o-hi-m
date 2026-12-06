@@ -22,33 +22,63 @@ export function resolveCorrectAnswer(q: Question): string {
 }
 
 export function getQuestionTopic(q: Question): string {
-  return (q.knowledge_area || q.source_reference?.topic || 'Khác').trim();
+  return (q.cluster_title || q.knowledge_area || q.source_reference?.topic || 'Khác').trim();
 }
 
-export function buildTopicUnitsForChapter(chapter: Chapter): Chapter[] {
-  const topicOrder: string[] = [...(chapter.knowledge_map?.topics || [])];
-  const grouped = new Map<string, Question[]>();
+export function buildClusterUnitsForChapter(chapter: Chapter): Chapter[] {
+  const grouped = new Map<
+    string,
+    { id: string; title: string; order: number; questions: Question[] }
+  >();
 
   (chapter.questions || []).forEach((q) => {
-    const topic = getQuestionTopic(q);
-    if (!grouped.has(topic)) {
-      grouped.set(topic, []);
-      if (!topicOrder.includes(topic)) {
-        topicOrder.push(topic);
-      }
+    const clusterId = (q.cluster_id || '').trim() || `khac_${getQuestionTopic(q)}`;
+    const clusterTitle = (q.cluster_title || '').trim() || getQuestionTopic(q);
+    const clusterOrder =
+      typeof q.cluster_order === 'number' ? q.cluster_order : Number.MAX_SAFE_INTEGER;
+
+    if (!grouped.has(clusterId)) {
+      grouped.set(clusterId, {
+        id: clusterId,
+        title: clusterTitle,
+        order: clusterOrder,
+        questions: [],
+      });
     }
-    grouped.get(topic)!.push(q);
+    grouped.get(clusterId)!.questions.push(q);
   });
 
-  return topicOrder
-    .filter((topic) => (grouped.get(topic)?.length || 0) > 0)
-    .map((topic) => ({
-      chapter: chapter.chapter,
-      unitKey: `topic_${chapter.chapter}_${topic}`,
-      isTopic: true,
-      parentChapter: chapter.chapter,
-      topicName: topic,
-      chapter_title: topic,
-      questions: grouped.get(topic)!,
-    }));
+  return Array.from(grouped.values())
+    .filter((entry) => entry.questions.length > 0)
+    .sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.id.localeCompare(b.id, 'vi');
+    })
+    .map((entry) => {
+      const sortedQuestions = [...entry.questions].sort(
+        (a, b) =>
+          (a.order_in_cluster ?? Number.MAX_SAFE_INTEGER) -
+          (b.order_in_cluster ?? Number.MAX_SAFE_INTEGER)
+      );
+      const displayName = qHasRealClusterId(entry.id)
+        ? `${entry.id} · ${entry.title}`
+        : entry.title;
+
+      return {
+        chapter: chapter.chapter,
+        unitKey: `cluster_${chapter.chapter}_${entry.id}`,
+        isTopic: true,
+        parentChapter: chapter.chapter,
+        clusterId: entry.id,
+        topicName: displayName,
+        chapter_title: displayName,
+        questions: sortedQuestions,
+      };
+    });
 }
+
+function qHasRealClusterId(id: string): boolean {
+  return Boolean(id && !id.startsWith('khac_'));
+}
+
+export const buildTopicUnitsForChapter = buildClusterUnitsForChapter;

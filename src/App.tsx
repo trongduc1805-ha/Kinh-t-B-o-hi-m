@@ -94,7 +94,7 @@ export default function App() {
       unitKey,
       chapterId: topicUnit.chapter,
       mode: 'all',
-      modeLabel: 'Bài test chủ đề',
+      modeLabel: 'Bài test cụm',
       questionIds: orderedQuestions.map((q) => q.id),
       initialTotal: orderedQuestions.length,
       completedCount: 0,
@@ -130,7 +130,7 @@ export default function App() {
                 className="absolute inset-0 bg-white rounded-lg border border-zinc-200 -z-10"
               />
             )}
-            {mode === 'chapter' ? 'Theo chương' : 'Theo chủ đề'}
+            {mode === 'chapter' ? 'Theo chương' : 'Theo cụm'}
           </button>
         );
       })}

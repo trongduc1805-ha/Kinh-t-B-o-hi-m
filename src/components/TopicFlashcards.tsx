@@ -203,14 +203,14 @@ export default function TopicFlashcards({ topic, onStartTest }: Props) {
   };
 
   const chapterSubtitle = getShortChapterName(topic.chapter);
-  const topicTitle = topic.topicName || topic.chapter_title || 'Chủ đề';
+  const topicTitle = topic.topicName || topic.chapter_title || 'Cụm';
   const progressPct = total > 0 ? Math.round(((currentIndex + (isCompleted ? 1 : 0)) / total) * 100) : 0;
 
   if (total === 0) {
     return (
       <div className="max-w-2xl mx-auto w-full px-4 sm:px-2 py-6">
         <div className="border border-zinc-200 rounded-2xl p-8 text-center">
-          <p className="text-sm font-medium text-zinc-500">Chưa có thẻ nào trong chủ đề này.</p>
+          <p className="text-sm font-medium text-zinc-500">Chưa có thẻ nào trong cụm này.</p>
         </div>
       </div>
     );

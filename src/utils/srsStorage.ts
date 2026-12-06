@@ -271,7 +271,7 @@ export function getSessionModeLabel(mode: SessionMode, isTopic = false): string 
     case 'level4':
       return 'Mức 4 · Đã thuộc';
     case 'all':
-      return isTopic ? 'Toàn bộ chủ đề' : 'Toàn bộ chương';
+      return isTopic ? 'Toàn bộ cụm' : 'Toàn bộ chương';
   }
 }
 
