@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Chapter, MemoryLevel, Question, SavedChapterSession, SessionMode } from '../types';
-import { HelpCircle, Check, X, Volume2, VolumeX, Music, LayoutGrid } from 'lucide-react';
+import { HelpCircle, Check, X, Volume2, VolumeX, Music, LayoutGrid, RotateCcw } from 'lucide-react';
 import { ContentRenderer } from './ContentRenderer';
 import {
   clearChapterSession,
@@ -17,6 +17,7 @@ import { playSFX, setPlaybackAudioSession, unlockAudio } from '../utils/audioMan
 import { getShortChapterName, resolveCorrectAnswer } from '../utils/topicUnits';
 import { speakVietnamese, stopSpeaking, TTSSnapshot, useTTSState } from '../utils/ttsManager';
 import { useLongPress } from '../utils/useLongPress';
+import { computeAnswerDifferences, DiffSegment } from '../utils/optionDiff';
 
 interface Props {
   chapter: Chapter;
@@ -77,9 +78,36 @@ const createDefaultSessionMeta = (total: number, studySession?: SavedChapterSess
   startedAt: studySession?.startedAt || Date.now(),
 });
 
+function AudioWaveBars({ className = '' }: { className?: string }) {
+  const prefersReducedMotion = useReducedMotion();
+
+  if (prefersReducedMotion) {
+    return <Volume2 className={`w-3.5 h-3.5 ${className}`} />;
+  }
+
+  return (
+    <span className={`inline-flex items-end gap-[2px] h-3 ${className}`} aria-hidden="true">
+      {[0, 0.14, 0.28].map((delay, idx) => (
+        <motion.span
+          key={idx}
+          className="w-[2.5px] h-full rounded-full bg-current origin-bottom"
+          animate={{ scaleY: [0.35, 1, 0.45, 0.85, 0.35] }}
+          transition={{
+            duration: 0.9,
+            repeat: Infinity,
+            delay,
+            ease: 'easeInOut',
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
 interface HoldToReadOptionButtonProps {
   key?: string | number;
   optionKey: string;
+  shortcutNumber?: number;
   text: string;
   speechId: string;
   tts: TTSSnapshot;
@@ -87,12 +115,17 @@ interface HoldToReadOptionButtonProps {
   circleClass: string;
   textClass: string;
   isLocked: boolean;
+  isKeyboardHolding?: boolean;
+  shouldShake?: boolean;
+  diffSegments?: DiffSegment[];
+  diffTone?: 'correct' | 'wrong';
   onSelect: () => void;
   rightIcon?: React.ReactNode;
 }
 
 function HoldToReadOptionButton({
   optionKey,
+  shortcutNumber,
   text,
   speechId,
   tts,
@@ -100,61 +133,134 @@ function HoldToReadOptionButton({
   circleClass,
   textClass,
   isLocked,
+  isKeyboardHolding = false,
+  shouldShake = false,
+  diffSegments,
+  diffTone,
   onSelect,
   rightIcon,
 }: HoldToReadOptionButtonProps) {
+  const prefersReducedMotion = useReducedMotion();
   const isActiveTTS = tts.activeId === speechId && tts.status !== 'idle';
 
   const longPress = useLongPress({
+    delay: 350,
     onLongPress: () => {
       speakVietnamese(`${optionKey}. ${text}`, speechId);
     },
   });
 
+  const isHolding = longPress.isPressing || isKeyboardHolding;
+
   const activeStyle = isActiveTTS
     ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/25'
-    : longPress.isPressing
-    ? 'ring-1 ring-[#b91c1c]/30 bg-[#fef2f2]/40'
+    : isHolding
+    ? 'border-[#b91c1c]/60 ring-2 ring-[#b91c1c]/20 bg-[#fef2f2]/45'
     : '';
 
-  return (
-    <button
-      type="button"
-      aria-disabled={isLocked}
-      className={`${buttonClass} touch-callout-none ${activeStyle}`}
-      {...longPress.handlers}
-      onClick={() => {
-        if (!isLocked) onSelect();
-      }}
-    >
-      <span className={circleClass}>{optionKey}</span>
-      <span className={textClass}>{text}</span>
+  const renderContent = () => {
+    if (!diffSegments || !diffTone) {
+      return text;
+    }
 
-      {isActiveTTS && (
-        <span
-          role="button"
-          tabIndex={0}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            stopSpeaking();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
+    const highlightClass =
+      diffTone === 'correct'
+        ? 'bg-emerald-100/90 text-emerald-950 font-semibold rounded px-1 py-0.5 underline decoration-emerald-500/75 decoration-2 underline-offset-2'
+        : 'bg-red-100/90 text-red-900 font-semibold rounded px-1 py-0.5 underline decoration-red-400/80 decoration-1 underline-offset-2';
+
+    return diffSegments.map((seg, idx) =>
+      seg.highlighted ? (
+        <motion.span
+          key={idx}
+          initial={prefersReducedMotion ? false : { opacity: 0.45 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className={highlightClass}
+        >
+          {seg.text}
+        </motion.span>
+      ) : (
+        <React.Fragment key={idx}>{seg.text}</React.Fragment>
+      )
+    );
+  };
+
+  return (
+    <motion.div
+      animate={
+        shouldShake && !prefersReducedMotion
+          ? { x: [0, -7, 7, -5, 4, -2, 0] }
+          : { x: 0 }
+      }
+      transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <button
+        type="button"
+        aria-disabled={isLocked}
+        className={`${buttonClass} touch-callout-none ${activeStyle}`}
+        {...longPress.handlers}
+        onClick={() => {
+          if (!isLocked) onSelect();
+        }}
+      >
+        <span className={`relative ${circleClass}`}>
+          {optionKey}
+          {isHolding && !prefersReducedMotion && (
+            <svg
+              className="absolute -inset-[3px] w-[calc(100%+6px)] h-[calc(100%+6px)] -rotate-90 pointer-events-none"
+              viewBox="0 0 36 36"
+            >
+              <motion.circle
+                cx="18"
+                cy="18"
+                r="16"
+                fill="none"
+                stroke="#b91c1c"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                initial={{ pathLength: 0 }}
+                animate={{ pathLength: 1 }}
+                transition={{ duration: 0.33, ease: 'linear' }}
+              />
+            </svg>
+          )}
+        </span>
+
+        <span className={textClass}>{renderContent()}</span>
+
+        {isActiveTTS ? (
+          <span
+            role="button"
+            tabIndex={0}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
               e.stopPropagation();
               stopSpeaking();
-            }
-          }}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold shrink-0 ml-auto cursor-pointer"
-        >
-          <Volume2 className="w-3 h-3" />
-          <span>{tts.status === 'loading' ? 'Đang tải...' : 'Dừng'}</span>
-        </span>
-      )}
-
-      {!isActiveTTS && rightIcon}
-    </button>
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                stopSpeaking();
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold shrink-0 ml-auto cursor-pointer whitespace-nowrap"
+          >
+            {tts.status === 'speaking' ? <AudioWaveBars /> : <Volume2 className="w-3 h-3" />}
+            <span>{tts.status === 'loading' ? 'Đang tải...' : 'Dừng'}</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-2 shrink-0 ml-auto">
+            {rightIcon}
+            {!rightIcon && typeof shortcutNumber === 'number' && !isLocked && (
+              <span className="hidden sm:inline-flex items-center justify-center w-5 h-5 rounded-md text-[11px] font-semibold text-zinc-400 bg-zinc-50 border border-zinc-200/80 tabular-nums">
+                {shortcutNumber}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+    </motion.div>
   );
 }
 
@@ -165,9 +271,11 @@ interface HoldToReadExplanationProps {
 }
 
 function HoldToReadExplanation({ speechId, explanationText, tts }: HoldToReadExplanationProps) {
+  const prefersReducedMotion = useReducedMotion();
   const isActiveTTS = tts.activeId === speechId && tts.status !== 'idle';
 
   const longPress = useLongPress({
+    delay: 350,
     onLongPress: () => {
       speakVietnamese(explanationText, speechId);
     },
@@ -175,34 +283,48 @@ function HoldToReadExplanation({ speechId, explanationText, tts }: HoldToReadExp
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.2, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
       {...longPress.handlers}
-      className={`mt-4 bg-[#fef2f2] border p-3.5 sm:p-4 rounded-xl touch-callout-none transition-colors ${
+      className={`mt-4 bg-[#fef2f2]/80 border p-3.5 sm:p-4 rounded-xl touch-callout-none transition-colors ${
         isActiveTTS || longPress.isPressing
           ? 'border-[#b91c1c] ring-1 ring-[#b91c1c]/20'
           : 'border-[#fecaca]'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <div className="text-xs font-bold uppercase tracking-wider text-[#b91c1c]">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <span className="text-xs font-bold tracking-wide text-[#b91c1c]">
           Giải thích
-        </div>
-        {isActiveTTS && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              stopSpeaking();
-            }}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-white text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
-          >
-            <Volume2 className="w-3 h-3" />
-            <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
-          </button>
-        )}
+        </span>
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            unlockAudio('playback');
+            speakVietnamese(explanationText, speechId);
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-[34px] rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            isActiveTTS
+              ? 'border-[#b91c1c] bg-[#b91c1c] text-white'
+              : 'border-[#fecaca] bg-white text-[#b91c1c] hover:bg-[#fef2f2]'
+          }`}
+          title="Nhấn phím 0 để đọc hoặc dừng giải thích"
+        >
+          {isActiveTTS && tts.status === 'speaking' ? (
+            <AudioWaveBars />
+          ) : (
+            <Volume2 className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {isActiveTTS
+              ? tts.status === 'loading'
+                ? 'Đang tải...'
+                : 'Dừng · 0'
+              : '0 · Đọc giải thích'}
+          </span>
+        </button>
       </div>
       <div className="text-xs sm:text-sm leading-relaxed text-zinc-800">
         <ContentRenderer content={explanationText} />
@@ -227,10 +349,14 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
   // The question currently being displayed
   const [currentQuestion, setCurrentQuestion] = useState<Question | null>(null);
   
-  // The option the user selected (if any)
+  // The option the user resolved (in mock exam: currently selected; in study mode: final resolved option)
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
-  // Whether the selected option is correct
+  // Whether the resolved attempt is correct
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
+  // Track wrong attempts in 2-try study mode (max 2)
+  const [wrongAttempts, setWrongAttempts] = useState<string[]>([]);
+  const [lastShakenOption, setLastShakenOption] = useState<string | null>(null);
+  const [keyboardHoldingOption, setKeyboardHoldingOption] = useState<string | null>(null);
   
   const [showOtherWays, setShowOtherWays] = useState(false);
 
@@ -406,6 +532,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
     setMasteredCount(0);
     setSelectedOption(null);
     setIsCorrect(null);
+    setWrongAttempts([]);
+    setLastShakenOption(null);
+    setKeyboardHoldingOption(null);
     
     // Reset Exam/Timer states
     setExamAnswers({});
@@ -577,6 +706,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
 
       setSelectedOption(null);
       setIsCorrect(null);
+      setWrongAttempts([]);
+      setLastShakenOption(null);
+      setKeyboardHoldingOption(null);
       return newQueue;
     });
   };
@@ -585,9 +717,11 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
     if (!currentQuestion || isCorrect === null || isExamMode) return;
     stopSpeaking();
 
-    const effectiveLevel: MemoryLevel = !isCorrect && level > 2 ? 1 : level;
+    const hadFirstAttemptMistake = wrongAttempts.length > 0;
+    const countsAsCleanCorrect = isCorrect && !hadFirstAttemptMistake;
+    const effectiveLevel: MemoryLevel = !countsAsCleanCorrect && level > 2 ? 2 : level;
     const qChapterId = currentQuestion.chapterId ?? chapter.chapter;
-    recordQuestionReview(qChapterId, currentQuestion.id, effectiveLevel, isCorrect);
+    recordQuestionReview(qChapterId, currentQuestion.id, effectiveLevel, countsAsCleanCorrect);
 
     const newQueue = [...queue];
     const currentItem = newQueue.shift();
@@ -611,8 +745,8 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
     const updatedMeta: SessionMetaState = {
       ...sessionMeta,
       completedCount: sessionMeta.completedCount + 1,
-      correctInSession: sessionMeta.correctInSession + (isCorrect ? 1 : 0),
-      wrongInSession: sessionMeta.wrongInSession + (isCorrect ? 0 : 1),
+      correctInSession: sessionMeta.correctInSession + (countsAsCleanCorrect ? 1 : 0),
+      wrongInSession: sessionMeta.wrongInSession + (countsAsCleanCorrect ? 0 : 1),
       levelCounts: {
         ...sessionMeta.levelCounts,
         [effectiveLevel]: (sessionMeta.levelCounts[effectiveLevel] || 0) + 1,
@@ -653,6 +787,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
     setCurrentQuestion(newQueue.length > 0 ? newQueue[0] : null);
     setSelectedOption(null);
     setIsCorrect(null);
+    setWrongAttempts([]);
+    setLastShakenOption(null);
+    setKeyboardHoldingOption(null);
   };
 
   const handleSelectOption = (key: string) => {
@@ -684,38 +821,36 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
       return;
     }
 
-    if (selectedOption) return; // Prevent multiple submittions
+    if (selectedOption) return; // Question already resolved
+    if (wrongAttempts.includes(key)) return; // Already ruled out on attempt 1
 
-    setSelectedOption(key);
-    
-    // Resolve correct_answer or fallback source_answer
     const correctKey = resolveCorrectAnswer(currentQuestion);
     const isAnswerCorrect = key.toUpperCase() === correctKey;
-    
-    const timeSpentOnThis = Math.floor((Date.now() - currentQuestionStartTime) / 1000);
-    setQuestionTimeSpent(prev => ({
-      ...prev,
-      [itemKey]: (prev[itemKey] || 0) + timeSpentOnThis
-    }));
 
-    setIsCorrect(isAnswerCorrect);
+    if (isAnswerCorrect) {
+      stopSpeaking();
+      setSelectedOption(key);
+      setIsCorrect(true);
 
-      if (isAnswerCorrect) {
-        if (!isExamMode) {
-          stopSpeaking();
-        }
+      const timeSpentOnThis = Math.floor((Date.now() - currentQuestionStartTime) / 1000);
+      setQuestionTimeSpent(prev => ({
+        ...prev,
+        [itemKey]: (prev[itemKey] || 0) + timeSpentOnThis
+      }));
+
+      if (wrongAttempts.length === 0) {
         const newStreak = streak + 1;
         setStreak(newStreak);
         setMaxStreak(prev => Math.max(prev, newStreak));
         setStreakBroken(false);
-        
-        if (newStreak >= 3 && !isExamMode) {
+
+        if (newStreak >= 3) {
           setShowStreakPopup(true);
-          const messages = ["Đang vào guồng! 🔥", "Không thể cản bước! 🚀", "Tuyệt vời! ⭐", "Quá đỉnh! 🌟", "Cháy quá! 💥"];
+          const messages = ["Đang vào guồng!", "Không thể cản bước!", "Tuyệt vời!", "Quá đỉnh!", "Rất chắc tay!"];
           setStreakPopupText(messages[(newStreak - 3) % messages.length]);
           setTimeout(() => setShowStreakPopup(false), 2000);
         }
-        
+
         if (!isSFXMuted) {
           if (newStreak > 0 && newStreak % 5 === 0) {
             playSFX('streak5', 1.0);
@@ -724,98 +859,262 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
           }
         }
       } else {
-        if (streak >= 3) {
-          setStreakBroken(true);
-        }
-        setStreak(0);
-        
+        // Attempt 2 succeeded after attempt 1 mistake
         if (!isSFXMuted) {
-          playSFX('wrong', 0.55);
+          playSFX('correct', 0.55);
         }
-
-        if (!isExamMode) {
-          const matchedEntry = Object.entries(currentQuestion.options || {}).find(
-            ([k]) => k.toUpperCase() === correctKey
-          );
-          const resolvedKey = matchedEntry?.[0] || correctKey;
-          const correctText = matchedEntry?.[1];
-          if (correctText) {
-            void speakVietnamese(`${resolvedKey}. ${correctText}`, `opt_${itemKey}_${resolvedKey}`, {
-              toggle: false,
-            });
-          }
-        }
-        
-        setExamWrongQuestions(prev => {
-          if (!prev.find(q => getItemKey(q) === itemKey)) {
-            return [...prev, currentQuestion];
-          }
-          return prev;
-        });
       }
 
-      if (isAutoExamMode) {
-        setExamAnswers(prev => ({ ...prev, [itemKey]: key }));
-        autoAdvanceTimerRef.current = setTimeout(() => handleNext(isAnswerCorrect), 400);
-        return;
-      }
-
-      // Record answer for review at the end
       setExamAnswers(prev => {
         if (!prev[itemKey]) {
           return { ...prev, [itemKey]: key };
         }
         return prev;
       });
-    };
+      return;
+    }
 
-  // Keyboard Navigation
+    // Wrong selection path
+    stopSpeaking();
+    if (streak >= 3) {
+      setStreakBroken(true);
+    }
+    setStreak(0);
+
+    if (!isSFXMuted) {
+      playSFX('wrong', 0.55);
+    }
+
+    setExamWrongQuestions(prev => {
+      if (!prev.find(q => getItemKey(q) === itemKey)) {
+        return [...prev, currentQuestion];
+      }
+      return prev;
+    });
+
+    setLastShakenOption(key);
+
+    const nextWrongAttempts = [...wrongAttempts, key];
+    setWrongAttempts(nextWrongAttempts);
+
+    // 1st wrong attempt in study mode: notify wrong only, hold back correct answer & let user try 1 more time
+    if (nextWrongAttempts.length === 1) {
+      return;
+    }
+
+    // 2nd wrong attempt: resolve question, reveal & speak correct answer
+    setSelectedOption(key);
+    setIsCorrect(false);
+
+    const timeSpentOnThis = Math.floor((Date.now() - currentQuestionStartTime) / 1000);
+    setQuestionTimeSpent(prev => ({
+      ...prev,
+      [itemKey]: (prev[itemKey] || 0) + timeSpentOnThis
+    }));
+
+    const matchedEntry = Object.entries(currentQuestion.options || {}).find(
+      ([k]) => k.toUpperCase() === correctKey
+    );
+    const resolvedKey = matchedEntry?.[0] || correctKey;
+    const correctText = matchedEntry?.[1];
+    if (correctText) {
+      void speakVietnamese(`${resolvedKey}. ${correctText}`, `opt_${itemKey}_${resolvedKey}`, {
+        toggle: false,
+      });
+    }
+
+    setExamAnswers(prev => {
+      if (!prev[itemKey]) {
+        return { ...prev, [itemKey]: key };
+      }
+      return prev;
+    });
+  };
+
+  const holdTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const consumedHoldKeysRef = useRef<Set<string>>(new Set());
+  const latestKeyboardActionsRef = useRef({
+    currentQuestion,
+    selectedOption,
+    isCorrect,
+    isExamMode,
+    isMockExamMode,
+    mockExamIndex,
+    queue,
+    examAnswers,
+    wrongAttempts,
+    handleNext,
+    handleSelectOption,
+    handleRateQuestion,
+  });
+
   useEffect(() => {
+    latestKeyboardActionsRef.current = {
+      currentQuestion,
+      selectedOption,
+      isCorrect,
+      isExamMode,
+      isMockExamMode,
+      mockExamIndex,
+      queue,
+      examAnswers,
+      wrongAttempts,
+      handleNext,
+      handleSelectOption,
+      handleRateQuestion,
+    };
+  });
+
+  // Clear hold timers when switching questions or losing window focus
+  const clearAllKeyboardHoldTimers = () => {
+    holdTimersRef.current.forEach((timer) => clearTimeout(timer));
+    holdTimersRef.current.clear();
+    consumedHoldKeysRef.current.clear();
+    setKeyboardHoldingOption(null);
+  };
+
+  useEffect(() => {
+    clearAllKeyboardHoldTimers();
+  }, [currentQuestion?.id, mockExamIndex]);
+
+  // Keyboard Navigation: tap 1-4 to select/rate, hold 1-4 (~320ms) to read option aloud, press 0 to read/stop explanation
+  useEffect(() => {
+    const HOLD_TO_READ_MS = 320;
+
+    const getOrderedOptions = (q: Question | null) =>
+      Object.entries(q?.options || {}).filter(([, text]) => Boolean(text));
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
-      if (isMockExamMode) {
+      const ctx = latestKeyboardActionsRef.current;
+
+      if (ctx.isMockExamMode) {
         if (e.key === 'ArrowRight') {
-          handleNext(false);
+          ctx.handleNext(false);
           return;
         }
         if (e.key === 'ArrowLeft') {
-          if (mockExamIndex > 0) {
-            const prevIdx = mockExamIndex - 1;
-            const prevQ = queue[prevIdx];
+          if (ctx.mockExamIndex > 0) {
+            const prevIdx = ctx.mockExamIndex - 1;
+            const prevQ = ctx.queue[prevIdx];
             setMockExamIndex(prevIdx);
             setCurrentQuestion(prevQ);
-            setSelectedOption(examAnswers[getItemKey(prevQ)] || null);
+            setSelectedOption(ctx.examAnswers[getItemKey(prevQ)] || null);
             setIsCorrect(null);
           }
           return;
         }
       }
 
-      if ((!selectedOption || isMockExamMode) && currentQuestion) {
-        const optionKeys = Object.keys(currentQuestion.options || {});
+      if (e.key === '0') {
+        if (e.repeat) return;
+        if (!ctx.isExamMode && ctx.selectedOption && ctx.currentQuestion) {
+          e.preventDefault();
+          unlockAudio('playback');
+          const expText =
+            ctx.currentQuestion.explanation && ctx.currentQuestion.explanation.trim() !== ''
+              ? ctx.currentQuestion.explanation
+              : `Đáp án đúng: ${resolveCorrectAnswer(ctx.currentQuestion)}.`;
+          void speakVietnamese(expText, `exp_${getItemKey(ctx.currentQuestion)}`);
+        }
+        return;
+      }
+
+      if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
+        if (e.repeat) return;
+        if (!ctx.currentQuestion || holdTimersRef.current.has(e.key)) return;
+
+        const orderedOpts = getOrderedOptions(ctx.currentQuestion);
+        const optIndex = Number(e.key) - 1;
+        const targetEntry = orderedOpts[optIndex];
+        if (!targetEntry) return;
+
+        const [optKey, optText] = targetEntry;
+        const speechId = `opt_${getItemKey(ctx.currentQuestion)}_${optKey}`;
+
+        unlockAudio('playback');
+        setKeyboardHoldingOption(optKey);
+
+        const timer = setTimeout(() => {
+          holdTimersRef.current.delete(e.key);
+          consumedHoldKeysRef.current.add(e.key);
+          setKeyboardHoldingOption((prev) => (prev === optKey ? null : prev));
+          void speakVietnamese(`${optKey}. ${optText}`, speechId);
+        }, HOLD_TO_READ_MS);
+
+        holdTimersRef.current.set(e.key, timer);
+        return;
+      }
+
+      if ((!ctx.selectedOption || ctx.isMockExamMode) && ctx.currentQuestion) {
+        if (e.repeat) return;
+        const orderedOpts = getOrderedOptions(ctx.currentQuestion);
+        const optionKeys = orderedOpts.map(([k]) => k);
         let keyToSelect: string | null = null;
 
-        if (e.key === 'a' || e.key === 'A' || e.key === '1') keyToSelect = 'A';
-        if (e.key === 'b' || e.key === 'B' || e.key === '2') keyToSelect = 'B';
-        if (e.key === 'c' || e.key === 'C' || e.key === '3') keyToSelect = 'C';
-        if (e.key === 'd' || e.key === 'D' || e.key === '4') keyToSelect = 'D';
+        if (e.key === 'a' || e.key === 'A') keyToSelect = 'A';
+        if (e.key === 'b' || e.key === 'B') keyToSelect = 'B';
+        if (e.key === 'c' || e.key === 'C') keyToSelect = 'C';
+        if (e.key === 'd' || e.key === 'D') keyToSelect = 'D';
 
-        if (keyToSelect && optionKeys.includes(keyToSelect)) {
-          handleSelectOption(keyToSelect);
+        if (
+          keyToSelect &&
+          optionKeys.includes(keyToSelect) &&
+          (ctx.isMockExamMode || !ctx.wrongAttempts.includes(keyToSelect))
+        ) {
+          ctx.handleSelectOption(keyToSelect);
         }
-      } else if (selectedOption && !isExamMode && isCorrect !== null) {
-        if (e.key === '1') handleRateQuestion(1);
-        else if (e.key === '2') handleRateQuestion(2);
-        else if (e.key === '3' && isCorrect) handleRateQuestion(3);
-        else if (e.key === '4' && isCorrect) handleRateQuestion(4);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== '1' && e.key !== '2' && e.key !== '3' && e.key !== '4') return;
+
+      const timer = holdTimersRef.current.get(e.key);
+      if (timer) {
+        clearTimeout(timer);
+        holdTimersRef.current.delete(e.key);
+      }
+      setKeyboardHoldingOption(null);
+
+      if (consumedHoldKeysRef.current.has(e.key)) {
+        consumedHoldKeysRef.current.delete(e.key);
+        return;
+      }
+
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const ctx = latestKeyboardActionsRef.current;
+      if (!ctx.currentQuestion) return;
+
+      if (!ctx.selectedOption || ctx.isMockExamMode) {
+        const orderedOpts = getOrderedOptions(ctx.currentQuestion);
+        const targetEntry = orderedOpts[Number(e.key) - 1];
+        if (!targetEntry) return;
+        const [optKey] = targetEntry;
+        if (ctx.isMockExamMode || !ctx.wrongAttempts.includes(optKey)) {
+          ctx.handleSelectOption(optKey);
+        }
+      } else if (ctx.selectedOption && !ctx.isExamMode && ctx.isCorrect !== null) {
+        const canRateHigh = ctx.isCorrect && ctx.wrongAttempts.length === 0;
+        if (e.key === '1') ctx.handleRateQuestion(1);
+        else if (e.key === '2') ctx.handleRateQuestion(2);
+        else if (e.key === '3' && canRateHigh) ctx.handleRateQuestion(3);
+        else if (e.key === '4' && canRateHigh) ctx.handleRateQuestion(4);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentQuestion, selectedOption, isCorrect, isExamMode, queue, sessionMeta]);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearAllKeyboardHoldTimers);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearAllKeyboardHoldTimers);
+      clearAllKeyboardHoldTimers();
+    };
+  }, []);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -950,6 +1249,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   setMasteredCount(0);
                   setSelectedOption(null);
                   setIsCorrect(null);
+                  setWrongAttempts([]);
+                  setLastShakenOption(null);
+                  setKeyboardHoldingOption(null);
                   setExamAnswers({});
                   setExamWrongQuestions([]);
                   setTimeLeft(chapter.timeLimit || null);
@@ -1229,7 +1531,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                           <div className="text-xs font-bold text-[#b91c1c] tabular-nums">
                             Câu {isMockExamMode ? mockExamIndex + 1 : currentQuestion.id}
                           </div>
-                          {isQuestionTTSActive && (
+                          {isQuestionTTSActive ? (
                             <button
                               type="button"
                               onPointerDown={(e) => e.stopPropagation()}
@@ -1237,10 +1539,25 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                                 e.stopPropagation();
                                 stopSpeaking();
                               }}
-                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] text-[#b91c1c] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                             >
-                              <Volume2 className="w-3 h-3" />
+                              {tts.status === 'speaking' ? <AudioWaveBars /> : <Volume2 className="w-3 h-3" />}
                               <span>{tts.status === 'loading' ? 'Đang tải...' : 'Đang đọc · Dừng'}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                unlockAudio('playback');
+                                void speakVietnamese(mainQuestion, currentQuestionSpeechId, { toggle: false });
+                              }}
+                              aria-label="Nghe lại câu hỏi"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-zinc-400 hover:text-[#b91c1c] hover:bg-[#fef2f2]/60 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Nghe lại</span>
                             </button>
                           )}
                         </div>
@@ -1273,79 +1590,154 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                     );
                   })()}
 
+                  {/* 1st Wrong Attempt Retry Prompt */}
+                  <AnimatePresence>
+                    {!isExamMode && !selectedOption && wrongAttempts.length === 1 && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="mb-3 flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50/85 text-amber-900 text-xs sm:text-sm font-semibold"
+                      >
+                        <RotateCcw className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span>Chưa chính xác — bạn còn 1 lần chọn nữa</span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   {/* Answer Options */}
-                  <div className="space-y-2.5">
-                    {Object.entries(currentQuestion.options).map(([key, text]) => {
-                      if (!text) return null;
-                      
-                      const isSelected = selectedOption === key;
-                      const correctKey = resolveCorrectAnswer(currentQuestion);
-                      const isCorrectAnswerOption = key.toUpperCase() === correctKey;
-                      const isLocked = isMockExamMode ? false : !!selectedOption;
-                      
-                      let buttonClass = "w-full text-left px-3.5 py-3 min-h-[50px] rounded-2xl transition-all duration-150 ease-out active:scale-[0.985] flex items-center gap-3 group cursor-pointer select-none border ";
-                      let circleClass = "w-7 h-7 sm:w-8 sm:h-8 border flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 rounded-full transition-colors duration-150 ";
-                      let textClass = "text-xs sm:text-sm leading-relaxed flex-1 font-medium ";
-                      
-                      if (selectedOption) {
-                        if (isExamMode) {
-                          if (isSelected) {
-                            buttonClass += "border-[#b91c1c] bg-[#fef2f2] text-[#b91c1c]";
-                            circleClass += "border-[#b91c1c] bg-[#b91c1c] text-white";
-                            textClass += "text-zinc-900 font-semibold";
-                          } else {
-                            buttonClass += "border-zinc-200 bg-white hover:border-[#b91c1c] hover:bg-[#fef2f2]/40";
-                            circleClass += "border-zinc-300 text-zinc-600 bg-zinc-50 group-hover:bg-[#b91c1c] group-hover:text-white group-hover:border-[#b91c1c]";
-                            textClass += "text-zinc-900";
-                          }
-                        } else {
-                          if (isSelected && isCorrect) {
-                            buttonClass += "border-green-500 bg-green-50 text-green-900";
-                            circleClass += "border-green-500 bg-green-500 text-white";
-                            textClass += "text-green-900 font-semibold";
-                          } else if (isSelected && !isCorrect) {
-                            buttonClass += "border-red-500 bg-red-50 text-red-700";
-                            circleClass += "border-red-500 bg-red-600 text-white";
-                            textClass += "text-red-700 font-semibold";
-                          } else if (isCorrectAnswerOption) {
-                            buttonClass += "border-green-500 bg-green-50/60 text-green-900";
-                            circleClass += "border-green-500 bg-green-500 text-white";
-                            textClass += "text-green-900 font-semibold";
-                          } else {
-                            buttonClass += "border-zinc-200 opacity-45 bg-zinc-50";
-                            circleClass += "border-zinc-200 text-zinc-400 bg-white";
-                            textClass += "text-zinc-400";
-                          }
-                        }
-                      } else {
-                        buttonClass += "border-zinc-200 bg-white hover:border-[#b91c1c] hover:bg-[#fef2f2]/40 active:bg-[#fef2f2]";
-                        circleClass += "border-zinc-300 text-zinc-600 bg-zinc-50 group-hover:bg-[#b91c1c] group-hover:text-white group-hover:border-[#b91c1c]";
-                        textClass += "text-zinc-900";
-                      }
+                  {(() => {
+                    const correctKey = resolveCorrectAnswer(currentQuestion);
+                    const optionEntries = Object.entries(currentQuestion.options || {}).filter(
+                      ([, text]) => Boolean(text)
+                    );
+                    const showDiff = !isExamMode && Boolean(selectedOption) && wrongAttempts.length > 0;
+                    const diffResult = showDiff
+                      ? computeAnswerDifferences(currentQuestion.options, correctKey, wrongAttempts)
+                      : null;
 
-                      const rightIcon = !isExamMode && selectedOption && isCorrectAnswerOption
-                        ? <Check strokeWidth={2.5} className="w-4 h-4 text-green-600 shrink-0 ml-auto" />
-                        : !isExamMode && selectedOption && isSelected && !isCorrect
-                        ? <X strokeWidth={2.5} className="w-4 h-4 text-red-600 shrink-0 ml-auto" />
-                        : undefined;
+                    return (
+                      <>
+                        <div className="space-y-2.5">
+                          {optionEntries.map(([key, text], idx) => {
+                            const isFinalSelected = selectedOption === key;
+                            const isWrongTried = !isExamMode && wrongAttempts.includes(key);
+                            const isCorrectAnswerOption = key.toUpperCase() === correctKey;
+                            const isLocked = isMockExamMode
+                              ? false
+                              : Boolean(selectedOption) || isWrongTried;
 
-                      return (
-                        <HoldToReadOptionButton
-                          key={key}
-                          optionKey={key}
-                          text={String(text)}
-                          speechId={`opt_${getItemKey(currentQuestion)}_${key}`}
-                          tts={tts}
-                          buttonClass={buttonClass}
-                          circleClass={circleClass}
-                          textClass={textClass}
-                          isLocked={isLocked}
-                          onSelect={() => handleSelectOption(key)}
-                          rightIcon={rightIcon}
-                        />
-                      );
-                    })}
-                  </div>
+                            let buttonClass =
+                              'w-full text-left px-3.5 py-3 min-h-[50px] rounded-2xl transition-all duration-150 ease-out flex items-center gap-3 group select-none border ';
+                            let circleClass =
+                              'w-7 h-7 sm:w-8 sm:h-8 border flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 rounded-full transition-colors duration-150 ';
+                            let textClass = 'text-xs sm:text-sm leading-relaxed flex-1 font-medium ';
+
+                            if (isExamMode) {
+                              buttonClass += 'cursor-pointer active:scale-[0.985] ';
+                              if (isFinalSelected) {
+                                buttonClass += 'border-[#b91c1c] bg-[#fef2f2] text-[#b91c1c]';
+                                circleClass += 'border-[#b91c1c] bg-[#b91c1c] text-white';
+                                textClass += 'text-zinc-900 font-semibold';
+                              } else {
+                                buttonClass += 'border-zinc-200 bg-white hover:border-[#b91c1c] hover:bg-[#fef2f2]/40';
+                                circleClass += 'border-zinc-300 text-zinc-600 bg-zinc-50 group-hover:bg-[#b91c1c] group-hover:text-white group-hover:border-[#b91c1c]';
+                                textClass += 'text-zinc-900';
+                              }
+                            } else if (selectedOption) {
+                              if (isCorrectAnswerOption) {
+                                buttonClass += 'border-emerald-500 bg-emerald-50/75 text-emerald-950';
+                                circleClass += 'border-emerald-600 bg-emerald-600 text-white';
+                                textClass += 'text-zinc-900';
+                              } else if (isWrongTried || (isFinalSelected && !isCorrect)) {
+                                buttonClass += 'border-red-400 bg-red-50/75 text-red-900';
+                                circleClass += 'border-red-500 bg-red-600 text-white';
+                                textClass += 'text-zinc-800';
+                              } else {
+                                buttonClass += 'border-zinc-200 opacity-45 bg-zinc-50';
+                                circleClass += 'border-zinc-200 text-zinc-400 bg-white';
+                                textClass += 'text-zinc-400';
+                              }
+                            } else if (isWrongTried) {
+                              // Wrong on attempt 1, awaiting attempt 2
+                              buttonClass += 'border-red-400 bg-red-50/85 text-red-800 cursor-not-allowed';
+                              circleClass += 'border-red-500 bg-red-600 text-white';
+                              textClass += 'text-red-800';
+                            } else {
+                              buttonClass +=
+                                'border-zinc-200 bg-white hover:border-[#b91c1c] hover:bg-[#fef2f2]/40 active:bg-[#fef2f2] active:scale-[0.985] cursor-pointer';
+                              circleClass +=
+                                'border-zinc-300 text-zinc-600 bg-zinc-50 group-hover:bg-[#b91c1c] group-hover:text-white group-hover:border-[#b91c1c]';
+                              textClass += 'text-zinc-900';
+                            }
+
+                            const rightIcon =
+                              !isExamMode && selectedOption && isCorrectAnswerOption ? (
+                                <Check strokeWidth={2.5} className="w-4 h-4 text-emerald-600 shrink-0" />
+                              ) : !isExamMode && (isWrongTried || (selectedOption && isFinalSelected && !isCorrect)) ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 shrink-0 whitespace-nowrap">
+                                  {!selectedOption && <span>Sai</span>}
+                                  <X strokeWidth={2.5} className="w-4 h-4 text-red-600" />
+                                </span>
+                              ) : undefined;
+
+                            let diffSegments: DiffSegment[] | undefined;
+                            let diffTone: 'correct' | 'wrong' | undefined;
+                            if (diffResult && diffResult.hasAnyDiffHighlight) {
+                              if (isCorrectAnswerOption) {
+                                diffSegments = diffResult.correctSegments;
+                                diffTone = 'correct';
+                              } else if (isWrongTried && diffResult.wrongSegmentsByKey[key]) {
+                                diffSegments = diffResult.wrongSegmentsByKey[key];
+                                diffTone = 'wrong';
+                              }
+                            }
+
+                            return (
+                              <HoldToReadOptionButton
+                                key={key}
+                                optionKey={key}
+                                shortcutNumber={idx < 4 ? idx + 1 : undefined}
+                                text={String(text)}
+                                speechId={`opt_${getItemKey(currentQuestion)}_${key}`}
+                                tts={tts}
+                                buttonClass={buttonClass}
+                                circleClass={circleClass}
+                                textClass={textClass}
+                                isLocked={isLocked}
+                                isKeyboardHolding={keyboardHoldingOption === key}
+                                shouldShake={!selectedOption && lastShakenOption === key}
+                                diffSegments={diffSegments}
+                                diffTone={diffTone}
+                                onSelect={() => handleSelectOption(key)}
+                                rightIcon={rightIcon}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        {diffResult?.hasAnyDiffHighlight && (
+                          <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.2, delay: 0.05 }}
+                            className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-zinc-600 px-1"
+                          >
+                            <span className="text-zinc-500">Điểm khác biệt:</span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-400" />
+                              <span>Ý đúng</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="inline-block w-2.5 h-2.5 rounded-sm bg-red-200 border border-red-400" />
+                              <span>Ý gây nhầm</span>
+                            </span>
+                          </motion.div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {!isExamMode && selectedOption && (
                     <HoldToReadExplanation
@@ -1357,6 +1749,19 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                       }
                       tts={tts}
                     />
+                  )}
+
+                  {!isExamMode && (
+                    <div className="hidden sm:flex items-center justify-between gap-4 mt-3 px-1 text-[11px] text-zinc-400">
+                      <span>
+                        {selectedOption
+                          ? isCorrect && wrongAttempts.length === 0
+                            ? 'Nhấn 1–4 để đánh giá mức nhớ · Giữ 1–4 để nghe lại đáp án'
+                            : 'Nhấn 1–2 để đánh giá mức nhớ · Giữ 1–4 để nghe lại đáp án'
+                          : 'Bấm 1–4 (hoặc A–D) để chọn · Giữ 1–4 để đọc đáp án'}
+                      </span>
+                      {selectedOption && <span>Phím 0: đọc giải thích</span>}
+                    </div>
                   )}
 
                   <div ref={feedbackRef} />
@@ -1408,6 +1813,8 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   currentQuestion.chapterId ?? chapter.chapter,
                   currentQuestion.id
                 );
+                const hadFirstAttemptMistake = wrongAttempts.length > 0;
+                const countsAsCleanCorrect = isCorrect && !hadFirstAttemptMistake;
 
                 const levels: Array<{
                   level: MemoryLevel;
@@ -1430,13 +1837,13 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   {
                     level: 3,
                     title: '3 · Khá nhớ',
-                    disabled: !isCorrect,
+                    disabled: !countsAsCleanCorrect,
                     tone: 'border-sky-300 bg-sky-50/70 hover:bg-sky-100 text-sky-700',
                   },
                   {
                     level: 4,
                     title: '4 · Đã thuộc',
-                    disabled: !isCorrect,
+                    disabled: !countsAsCleanCorrect,
                     tone: 'border-green-300 bg-green-50/70 hover:bg-green-100 text-green-700',
                   },
                 ];
@@ -1445,13 +1852,30 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.22, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.2, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
                     className="mt-4 pt-3.5 border-t border-zinc-200 pb-4"
                   >
-                    <div className="mb-2">
-                      <span className={`font-bold text-xs sm:text-sm ${isCorrect ? 'text-green-600' : 'text-red-600'}`}>
-                        {isCorrect ? 'Đúng' : 'Sai'}
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span
+                        className={`font-bold text-xs sm:text-sm ${
+                          countsAsCleanCorrect
+                            ? 'text-emerald-600'
+                            : isCorrect
+                            ? 'text-amber-700'
+                            : 'text-red-600'
+                        }`}
+                      >
+                        {countsAsCleanCorrect
+                          ? 'Đúng'
+                          : isCorrect
+                          ? 'Đúng ở lần 2 · Ưu tiên ôn lại'
+                          : 'Chưa đúng'}
                       </span>
+                      {!countsAsCleanCorrect && (
+                        <span className="text-[11px] font-medium text-zinc-500">
+                          Chỉ mở mức 1–2 cho câu hay nhầm
+                        </span>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1459,7 +1883,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                         const preview = previewNextIntervalMinutes(
                           existingProgress,
                           item.level,
-                          isCorrect,
+                          countsAsCleanCorrect,
                           settings
                         );
                         const intervalText =
@@ -1473,7 +1897,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                             type="button"
                             disabled={item.disabled}
                             onClick={() => handleRateQuestion(item.level)}
-                            className={`text-left px-3 py-2.5 rounded-xl border transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer select-none ${
+                            className={`text-left px-3 py-2.5 min-h-[54px] rounded-xl border transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer select-none ${
                               item.disabled
                                 ? 'border-zinc-200 bg-zinc-50 text-zinc-400 opacity-45 cursor-not-allowed'
                                 : item.tone

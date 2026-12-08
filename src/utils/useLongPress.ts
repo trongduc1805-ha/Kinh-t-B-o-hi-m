@@ -9,7 +9,7 @@ interface UseLongPressOptions {
 
 export function useLongPress({
   onLongPress,
-  delay = 400,
+  delay = 350,
   disabled = false,
 }: UseLongPressOptions) {
   const [isPressing, setIsPressing] = useState(false);
