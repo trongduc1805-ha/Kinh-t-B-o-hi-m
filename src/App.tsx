@@ -7,25 +7,28 @@ import React, { useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import ChapterList, { BrowseMode } from './components/ChapterList';
 import ChapterDashboard from './components/ChapterDashboard';
-import TopicFlashcards from './components/TopicFlashcards';
 import Quiz from './components/Quiz';
 import ExamBuilderModal from './components/ExamBuilderModal';
-import { Chapter, Question, SavedChapterSession } from './types';
+import { Chapter, SavedChapterSession } from './types';
 import questionsData from './data/questions.json';
 import { ChevronLeft } from 'lucide-react';
 import { initGlobalAudioUnlock } from './utils/audioManager';
-import { getShortChapterName, resolveCorrectAnswer } from './utils/topicUnits';
-import { getUnitSessionKey, saveChapterSession } from './utils/srsStorage';
+import {
+  buildPrecisionCollectionChapter,
+  getShortChapterName,
+  resolveCorrectAnswer,
+} from './utils/topicUnits';
+import { getUnitSessionKey } from './utils/srsStorage';
 
 const APPLE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-type TopicStage = 'flashcard' | 'dashboard' | 'quiz';
+type TopicStage = 'dashboard' | 'quiz';
 
 export default function App() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [browseMode, setBrowseMode] = useState<BrowseMode>('chapter');
   const [selectedChapter, setSelectedChapter] = useState<Chapter | null>(null);
-  const [topicStage, setTopicStage] = useState<TopicStage>('flashcard');
+  const [topicStage, setTopicStage] = useState<TopicStage>('dashboard');
   const [enteredTopicFromChapter, setEnteredTopicFromChapter] = useState<number | null>(null);
   const [activeStudySession, setActiveStudySession] = useState<SavedChapterSession | null>(null);
   const [progressVersion, setProgressVersion] = useState(0);
@@ -56,7 +59,10 @@ export default function App() {
         };
       });
 
-      setChapters(processedChapters);
+      const precisionChapter = buildPrecisionCollectionChapter(processedChapters);
+      setChapters(
+        precisionChapter ? [...processedChapters, precisionChapter] : processedChapters
+      );
     }
   }, []);
 
@@ -64,7 +70,7 @@ export default function App() {
     setSelectedChapter(chapter);
     setActiveStudySession(null);
     setEnteredTopicFromChapter(chapter.isTopic ? fromChapterNum : null);
-    setTopicStage(chapter.isTopic ? 'flashcard' : 'dashboard');
+    setTopicStage('dashboard');
   };
 
   const handleStartExam = (examChapter: Chapter) => {
@@ -86,28 +92,6 @@ export default function App() {
     }
     setActiveStudySession(null);
     setSelectedChapter(null);
-  };
-
-  const handleStartTopicTest = (topicUnit: Chapter, orderedQuestions: Question[]) => {
-    const unitKey = getUnitSessionKey(topicUnit);
-    const session: SavedChapterSession = {
-      unitKey,
-      chapterId: topicUnit.chapter,
-      mode: 'all',
-      modeLabel: 'Bài test cụm',
-      questionIds: orderedQuestions.map((q) => q.id),
-      initialTotal: orderedQuestions.length,
-      completedCount: 0,
-      correctInSession: 0,
-      wrongInSession: 0,
-      levelCounts: { 1: 0, 2: 0, 3: 0, 4: 0 },
-      startedAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    saveChapterSession(session);
-    bumpProgress();
-    setActiveStudySession(session);
-    setTopicStage('quiz');
   };
 
   const renderBrowseToggle = (layoutSuffix: string) => (
@@ -140,9 +124,6 @@ export default function App() {
   const isQuizView = Boolean(
     selectedChapter && (selectedChapter.chapter >= 900 || activeStudySession || (selectedChapter.isTopic && topicStage === 'quiz'))
   );
-  const isFlashcardView = Boolean(
-    selectedChapter && selectedChapter.isTopic && topicStage === 'flashcard' && !activeStudySession
-  );
 
   const canGoBackDesktop = Boolean(
     selectedChapter && (selectedChapter.isTopic || isQuizView)
@@ -168,7 +149,7 @@ export default function App() {
   };
 
   const viewKey = selectedChapter
-    ? `${getUnitSessionKey(selectedChapter)}_${isQuizView ? 'quiz' : isFlashcardView ? 'flashcard' : 'dash'}`
+    ? `${getUnitSessionKey(selectedChapter)}_${isQuizView ? 'quiz' : 'dash'}`
     : 'home';
 
   return (
@@ -273,25 +254,12 @@ export default function App() {
                       bumpProgress();
                     }}
                   />
-                ) : isFlashcardView ? (
-                  <TopicFlashcards
-                    topic={selectedChapter}
-                    onStartTest={(ordered) => handleStartTopicTest(selectedChapter, ordered)}
-                  />
                 ) : (
                   <ChapterDashboard
                     chapter={selectedChapter}
                     progressVersion={progressVersion}
                     onProgressChange={bumpProgress}
                     onSelectTopic={(topicUnit) => handleSelectChapter(topicUnit, selectedChapter.chapter)}
-                    onStartFlashcards={
-                      selectedChapter.isTopic
-                        ? () => {
-                            setActiveStudySession(null);
-                            setTopicStage('flashcard');
-                          }
-                        : undefined
-                    }
                     onStartSession={(session) => {
                       bumpProgress();
                       setActiveStudySession(session);

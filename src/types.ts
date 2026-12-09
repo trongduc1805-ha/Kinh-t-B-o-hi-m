@@ -24,9 +24,19 @@ export interface Question {
   source_reference?: SourceReference;
 }
 
+export type ChapterUnitKind =
+  | 'cluster'
+  | 'precision_collection'
+  | 'precision_date'
+  | 'precision_congress'
+  | 'precision_event'
+  | 'precision_person'
+  | 'precision_fact';
+
 export interface Chapter {
   chapter: number;
   unitKey?: string;
+  unitKind?: ChapterUnitKind;
   isTopic?: boolean;
   parentChapter?: number;
   clusterId?: string;

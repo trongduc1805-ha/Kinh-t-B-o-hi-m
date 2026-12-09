@@ -418,7 +418,7 @@ export function resetChapterProgress(unit: Chapter): void {
   const map = getAllProgress();
   let changed = false;
 
-  if (unit.isTopic) {
+  if (unit.isTopic || unit.unitKind === 'precision_collection') {
     (unit.questions || []).forEach((q) => {
       const qKey = makeQuestionKey(q.chapterId ?? unit.chapter, q.id);
       if (map[qKey]) {

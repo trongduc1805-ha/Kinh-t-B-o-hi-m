@@ -1,7 +1,7 @@
 import React from 'react';
 import { Chapter } from '../types';
 import { getChapterStats, getSavedSession, getUnitSessionKey } from '../utils/srsStorage';
-import { buildTopicUnitsForChapter, getShortChapterName } from '../utils/topicUnits';
+import { buildChapterSubUnits, getShortChapterName, isPrecisionUnit } from '../utils/topicUnits';
 
 export type BrowseMode = 'chapter' | 'topic';
 
@@ -26,14 +26,19 @@ export default function ChapterList({
   const selectedKey = selectedChapter ? getUnitSessionKey(selectedChapter) : null;
 
   if (browseMode === 'topic') {
+    const orderedForTopics = [
+      ...chapters.filter((c) => c.unitKind === 'precision_collection'),
+      ...chapters.filter((c) => c.unitKind !== 'precision_collection'),
+    ];
+
     return (
       <div className="flex flex-col w-full space-y-4">
-        {chapters.map((chapter) => {
-          const topicUnits = buildTopicUnitsForChapter(chapter);
+        {orderedForTopics.map((chapter) => {
+          const topicUnits = buildChapterSubUnits(chapter);
           const shortChTitle = getShortChapterName(chapter.chapter, chapter.chapter_title);
 
           return (
-            <div key={chapter.chapter} className="flex flex-col">
+            <div key={getUnitSessionKey(chapter)} className="flex flex-col">
               <div className="px-1 pb-1.5 text-[11px] font-semibold tracking-wide text-zinc-500 truncate">
                 {shortChTitle}
               </div>
@@ -43,6 +48,7 @@ export default function ChapterList({
                   const isSelected = selectedKey === unitKey;
                   const stats = getChapterStats(topicUnit, now);
                   const savedSession = getSavedSession(unitKey);
+                  const isPrecision = isPrecisionUnit(topicUnit);
 
                   return (
                     <button
@@ -68,6 +74,7 @@ export default function ChapterList({
                             isSelected ? 'text-red-100' : 'text-zinc-500'
                           }`}
                         >
+                          {isPrecision && 'Tổng hợp toàn bộ · '}
                           {stats.mastered}/{stats.total}
                           {stats.due > 0 && ` · Ôn ${stats.due}`}
                           {savedSession && ` · Đang dở`}
@@ -105,6 +112,7 @@ export default function ChapterList({
         const stats = getChapterStats(chapter, now);
         const savedSession = getSavedSession(unitKey);
         const shortTitle = getShortChapterName(chapter.chapter, chapter.chapter_title);
+        const isPrecisionHub = chapter.unitKind === 'precision_collection';
 
         return (
           <button
@@ -130,6 +138,7 @@ export default function ChapterList({
                   isSelected ? 'text-red-100' : 'text-zinc-500'
                 }`}
               >
+                {isPrecisionHub && 'Ngày · Đại hội · Sự kiện · Nhân vật · Số liệu · '}
                 {stats.mastered}/{stats.total}
                 {stats.due > 0 && ` · Ôn ${stats.due}`}
                 {savedSession && ` · Đang dở`}

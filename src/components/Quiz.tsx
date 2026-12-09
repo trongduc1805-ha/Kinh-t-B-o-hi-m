@@ -14,7 +14,7 @@ import {
   saveChapterSession,
 } from '../utils/srsStorage';
 import { playSFX, setPlaybackAudioSession, unlockAudio } from '../utils/audioManager';
-import { getShortChapterName, resolveCorrectAnswer } from '../utils/topicUnits';
+import { getShortChapterName, isPrecisionUnit, resolveCorrectAnswer } from '../utils/topicUnits';
 import { speakVietnamese, stopSpeaking, TTSSnapshot, useTTSState } from '../utils/ttsManager';
 import { useLongPress } from '../utils/useLongPress';
 import { computeAnswerDifferences, DiffSegment } from '../utils/optionDiff';
@@ -1227,7 +1227,13 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                 onClick={handleBackClick}
                 className="btn-primary w-full sm:w-auto px-5 py-2.5 min-h-[44px] text-xs font-semibold"
               >
-                {isExamMode ? 'Chọn lại' : chapter.isTopic ? 'Quay về cụm' : 'Quay về chương'}
+                {isExamMode
+                  ? 'Chọn lại'
+                  : chapter.isTopic
+                  ? isPrecisionUnit(chapter)
+                    ? 'Quay về nhóm'
+                    : 'Quay về cụm'
+                  : 'Quay về chương'}
               </button>
               <button 
                 onClick={() => {

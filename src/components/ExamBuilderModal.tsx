@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Chapter, Question } from '../types';
 import { X } from 'lucide-react';
-import { buildTopicUnitsForChapter, getShortChapterName } from '../utils/topicUnits';
+import { buildClusterUnitsForChapter, getShortChapterName } from '../utils/topicUnits';
 import { getUnitSessionKey } from '../utils/srsStorage';
 
 interface Props {
@@ -16,8 +16,13 @@ type BuilderMode = 'chapter' | 'topic';
 const APPLE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export default function ExamBuilderModal({ chapters, onStartExam, onClose }: Props) {
+  const sourceChapters = useMemo(
+    () => chapters.filter((c) => c.unitKind !== 'precision_collection'),
+    [chapters]
+  );
+
   const totalTarget = 80;
-  const totalAvailable = chapters.reduce((sum, c) => sum + (c.questions?.length || 0), 0);
+  const totalAvailable = sourceChapters.reduce((sum, c) => sum + (c.questions?.length || 0), 0);
 
   const [builderMode, setBuilderMode] = useState<BuilderMode>('chapter');
   const [structure, setStructure] = useState<Record<string, number>>({});
@@ -25,10 +30,10 @@ export default function ExamBuilderModal({ chapters, onStartExam, onClose }: Pro
 
   const allUnits = useMemo(() => {
     if (builderMode === 'chapter') {
-      return chapters;
+      return sourceChapters;
     }
-    return chapters.flatMap((c) => buildTopicUnitsForChapter(c));
-  }, [chapters, builderMode]);
+    return sourceChapters.flatMap((c) => buildClusterUnitsForChapter(c));
+  }, [sourceChapters, builderMode]);
 
   useEffect(() => {
     const defaultStruct: Record<string, number> = {};

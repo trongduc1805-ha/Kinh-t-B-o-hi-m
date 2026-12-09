@@ -20,13 +20,12 @@ import {
   saveChapterSession,
   saveScheduleSettings,
 } from '../utils/srsStorage';
-import { buildTopicUnitsForChapter, getShortChapterName } from '../utils/topicUnits';
+import { buildChapterSubUnits, getShortChapterName, isPrecisionUnit } from '../utils/topicUnits';
 import { X } from 'lucide-react';
 
 interface Props {
   chapter: Chapter;
   onStartSession: (session: SavedChapterSession) => void;
-  onStartFlashcards?: () => void;
   onSelectTopic?: (topicUnit: Chapter) => void;
   progressVersion: number;
   onProgressChange: () => void;
@@ -44,7 +43,6 @@ const NEW_LIMIT_OPTIONS = [
 export default function ChapterDashboard({
   chapter,
   onStartSession,
-  onStartFlashcards,
   onSelectTopic,
   progressVersion,
   onProgressChange,
@@ -92,13 +90,15 @@ export default function ChapterDashboard({
     return { priorityCount, newCount, total: smartQuestions.length };
   }, [chapter, smartQuestions, now, progressVersion]);
 
-  const topicUnits = useMemo(
-    () => (chapter.isTopic ? [] : buildTopicUnitsForChapter(chapter)),
+  const subUnits = useMemo(
+    () => (chapter.isTopic ? [] : buildChapterSubUnits(chapter)),
     [chapter]
   );
 
+  const isPrecision = isPrecisionUnit(chapter);
+
   const displayTitle = chapter.isTopic
-    ? chapter.topicName || chapter.chapter_title || 'Cụm'
+    ? chapter.topicName || chapter.chapter_title || (isPrecision ? 'Nhóm ghi nhớ' : 'Cụm')
     : getShortChapterName(chapter.chapter, chapter.chapter_title);
 
   const launchMode = (mode: SessionMode, customLimit = newLimit) => {
@@ -196,7 +196,11 @@ export default function ChapterDashboard({
     { mode: 'wrong', title: 'Câu trả lời sai', count: stats.wrong, tone: 'red' },
     {
       mode: 'all',
-      title: chapter.isTopic ? 'Toàn bộ cụm' : 'Toàn bộ chương',
+      title: chapter.isTopic
+        ? isPrecision
+          ? 'Toàn bộ nhóm'
+          : 'Toàn bộ cụm'
+        : 'Toàn bộ chương',
       count: stats.total,
       tone: 'neutral',
     },
@@ -305,66 +309,46 @@ export default function ChapterDashboard({
       </div>
 
       {/* Primary Action Section */}
-      {chapter.isTopic && onStartFlashcards ? (
-        <div className="py-4 border-b border-zinc-200 space-y-2.5">
-          <button
-            type="button"
-            onClick={onStartFlashcards}
-            className="btn-primary w-full py-3 min-h-[48px] text-sm"
-          >
-            Học Flashcard ({stats.total} thẻ)
-          </button>
-          <button
-            type="button"
-            disabled={stats.total === 0}
-            onClick={() => launchMode('all')}
-            className="btn-ghost w-full py-2.5 min-h-[44px] text-sm disabled:opacity-45 disabled:pointer-events-none"
-          >
-            Làm bài test ({stats.total} câu)
-          </button>
+      <div className="py-4 border-b border-zinc-200">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <span className="text-sm font-bold text-zinc-900">Phiên ôn ưu tiên</span>
+          <span className="text-xs text-zinc-500 tabular-nums">
+            {smartBreakdown.priorityCount} ôn · {smartBreakdown.newCount} mới
+          </span>
         </div>
-      ) : (
-        <div className="py-4 border-b border-zinc-200">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
-            <span className="text-sm font-bold text-zinc-900">Phiên ôn ưu tiên</span>
-            <span className="text-xs text-zinc-500 tabular-nums">
-              {smartBreakdown.priorityCount} ôn · {smartBreakdown.newCount} mới
-            </span>
-          </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-1 mb-3">
-            <span className="text-xs text-zinc-500 shrink-0 mr-1">Câu mới:</span>
-            {NEW_LIMIT_OPTIONS.map((opt) => {
-              const active = newLimit === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setNewLimit(opt.value)}
-                  className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap tabular-nums shrink-0 ${
-                    active
-                      ? 'bg-[#b91c1c] text-white border-[#b91c1c]'
-                      : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-300'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            disabled={smartBreakdown.total === 0}
-            onClick={() => launchMode('smart', newLimit)}
-            className="btn-primary w-full py-3 min-h-[48px] text-sm disabled:opacity-45 disabled:pointer-events-none"
-          >
-            {smartBreakdown.total > 0
-              ? `Bắt đầu ôn (${smartBreakdown.total} câu)`
-              : 'Chưa có câu đến hạn'}
-          </button>
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-1 mb-3">
+          <span className="text-xs text-zinc-500 shrink-0 mr-1">Câu mới:</span>
+          {NEW_LIMIT_OPTIONS.map((opt) => {
+            const active = newLimit === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setNewLimit(opt.value)}
+                className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap tabular-nums shrink-0 ${
+                  active
+                    ? 'bg-[#b91c1c] text-white border-[#b91c1c]'
+                    : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
-      )}
+
+        <button
+          type="button"
+          disabled={smartBreakdown.total === 0}
+          onClick={() => launchMode('smart', newLimit)}
+          className="btn-primary w-full py-3 min-h-[48px] text-sm disabled:opacity-45 disabled:pointer-events-none"
+        >
+          {smartBreakdown.total > 0
+            ? `Bắt đầu ôn (${smartBreakdown.total} câu)`
+            : 'Chưa có câu đến hạn'}
+        </button>
+      </div>
 
       {/* Clean Filter List */}
       <div className="py-4">
@@ -397,28 +381,32 @@ export default function ChapterDashboard({
         </div>
       </div>
 
-      {/* Topic Breakdown inside Chapter */}
-      {!chapter.isTopic && topicUnits.length > 0 && onSelectTopic && (
+      {/* Clusters or Precision Memory Groups inside Chapter */}
+      {!chapter.isTopic && subUnits.length > 0 && onSelectTopic && (
         <div className="pb-4">
           <div className="text-xs font-semibold tracking-wide text-zinc-500 mb-2">
-            Cụm ({topicUnits.length})
+            {chapter.unitKind === 'precision_collection'
+              ? `Các nhóm ghi nhớ (${subUnits.length})`
+              : `Cụm trong chương (${subUnits.length})`}
           </div>
           <div className="border border-zinc-200 rounded-2xl divide-y divide-zinc-200 bg-white overflow-hidden">
-            {topicUnits.map((topicUnit) => {
-              const tKey = getUnitSessionKey(topicUnit);
-              const tStats = getChapterStats(topicUnit, now);
+            {subUnits.map((subUnit) => {
+              const tKey = getUnitSessionKey(subUnit);
+              const tStats = getChapterStats(subUnit, now);
+              const subIsPrecision = isPrecisionUnit(subUnit);
               return (
                 <button
                   key={tKey}
                   type="button"
-                  onClick={() => onSelectTopic(topicUnit)}
+                  onClick={() => onSelectTopic(subUnit)}
                   className="w-full text-left px-4 py-3.5 min-h-[54px] flex items-center justify-between gap-3 hover:bg-[#fef2f2]/60 active:bg-[#fef2f2] transition-colors cursor-pointer"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-zinc-900 truncate">
-                      {topicUnit.topicName}
+                      {subUnit.topicName}
                     </div>
-                    <div className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                    <div className="text-xs text-zinc-500 mt-0.5 tabular-nums truncate">
+                      {subIsPrecision && 'Tổng hợp toàn bộ · '}
                       {tStats.mastered}/{tStats.total}
                       {tStats.due > 0 && ` · Ôn ${tStats.due}`}
                     </div>
@@ -441,13 +429,19 @@ export default function ChapterDashboard({
             onClick={() => setConfirmResetChapter(true)}
             className="text-xs font-medium text-zinc-400 hover:text-red-600 py-1.5 transition-colors cursor-pointer"
           >
-            {chapter.isTopic ? 'Đặt lại tiến độ cụm' : 'Đặt lại tiến độ phần này'}
+            {chapter.isTopic
+              ? isPrecision
+                ? 'Đặt lại tiến độ nhóm'
+                : 'Đặt lại tiến độ cụm'
+              : 'Đặt lại tiến độ phần này'}
           </button>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-red-600">
               {chapter.isTopic
-                ? 'Xóa tiến độ cụm này?'
+                ? isPrecision
+                  ? 'Xóa tiến độ nhóm này?'
+                  : 'Xóa tiến độ cụm này?'
                 : 'Xóa tiến độ phần này?'}
             </span>
             <button
