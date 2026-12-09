@@ -64,6 +64,8 @@ export interface QuestionProgress {
   nextReviewAt: number;
   intervalMinutes: number;
   lastWasWrong: boolean;
+  recoveryStreak?: number;
+  recoveryTarget?: number;
 }
 
 export interface SRSScheduleSettings {
@@ -79,6 +81,7 @@ export type SessionMode =
   | 'due'
   | 'unseen'
   | 'unmastered'
+  | 'reinforcing'
   | 'wrong'
   | 'level1'
   | 'level2'
@@ -108,6 +111,8 @@ export interface ChapterStats {
   mastered: number;
   due: number;
   wrong: number;
+  reinforcing: number;
+  totalReviews: number;
   level1: number;
   level2: number;
   level3: number;

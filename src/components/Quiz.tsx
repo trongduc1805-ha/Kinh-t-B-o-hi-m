@@ -6,6 +6,8 @@ import { ContentRenderer } from './ContentRenderer';
 import {
   clearChapterSession,
   formatIntervalLabel,
+  getChapterStats,
+  getQuestionMasteryPolicy,
   getQuestionProgress,
   getScheduleSettings,
   getUnitSessionKey,
@@ -719,8 +721,11 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
 
     const hadFirstAttemptMistake = wrongAttempts.length > 0;
     const countsAsCleanCorrect = isCorrect && !hadFirstAttemptMistake;
-    const effectiveLevel: MemoryLevel = !countsAsCleanCorrect && level > 2 ? 2 : level;
     const qChapterId = currentQuestion.chapterId ?? chapter.chapter;
+    const prevProgress = getQuestionProgress(qChapterId, currentQuestion.id);
+    const policy = getQuestionMasteryPolicy(prevProgress, countsAsCleanCorrect);
+    const effectiveLevel: MemoryLevel =
+      level > policy.maxAllowedLevel ? policy.maxAllowedLevel : level;
     recordQuestionReview(qChapterId, currentQuestion.id, effectiveLevel, countsAsCleanCorrect);
 
     const newQueue = [...queue];
@@ -738,7 +743,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
       }
     }
 
-    if (isCorrect) {
+    if (isCorrect && policy.canMasterNow) {
       setMasteredCount((prev) => prev + 1);
     }
 
@@ -1097,11 +1102,16 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
           ctx.handleSelectOption(optKey);
         }
       } else if (ctx.selectedOption && !ctx.isExamMode && ctx.isCorrect !== null) {
-        const canRateHigh = ctx.isCorrect && ctx.wrongAttempts.length === 0;
+        const countsAsCleanCorrect = ctx.isCorrect && ctx.wrongAttempts.length === 0;
+        const existingProgress = getQuestionProgress(
+          ctx.currentQuestion.chapterId ?? chapter.chapter,
+          ctx.currentQuestion.id
+        );
+        const policy = getQuestionMasteryPolicy(existingProgress, countsAsCleanCorrect);
         if (e.key === '1') ctx.handleRateQuestion(1);
         else if (e.key === '2') ctx.handleRateQuestion(2);
-        else if (e.key === '3' && canRateHigh) ctx.handleRateQuestion(3);
-        else if (e.key === '4' && canRateHigh) ctx.handleRateQuestion(4);
+        else if (e.key === '3' && policy.maxAllowedLevel >= 3) ctx.handleRateQuestion(3);
+        else if (e.key === '4' && policy.maxAllowedLevel >= 4) ctx.handleRateQuestion(4);
       }
     };
 
@@ -1207,7 +1217,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 py-4 my-5 border-y border-zinc-200">
+            <div className={`grid ${isExamMode ? 'grid-cols-2' : 'grid-cols-3'} gap-2 py-4 my-5 border-y border-zinc-200`}>
               <div>
                 <div className="text-[11px] text-zinc-500">Thời gian</div>
                 <div className="text-sm sm:text-base font-bold text-zinc-900 tabular-nums mt-0.5">
@@ -1220,6 +1230,14 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   {isExamMode ? totalQuestions : maxStreak}
                 </div>
               </div>
+              {!isExamMode && (
+                <div>
+                  <div className="text-[11px] text-zinc-500">Tổng lượt lật</div>
+                  <div className="text-sm sm:text-base font-bold text-zinc-900 tabular-nums mt-0.5">
+                    {getChapterStats(chapter).totalReviews}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
@@ -1534,8 +1552,36 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <div className="text-xs font-bold text-[#b91c1c] tabular-nums">
-                            Câu {isMockExamMode ? mockExamIndex + 1 : currentQuestion.id}
+                          <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 min-w-0">
+                            <span className="text-xs font-bold text-[#b91c1c] tabular-nums">
+                              Câu {isMockExamMode ? mockExamIndex + 1 : currentQuestion.id}
+                            </span>
+                            {!isExamMode && (() => {
+                              const prog = getQuestionProgress(
+                                currentQuestion.chapterId ?? chapter.chapter,
+                                currentQuestion.id
+                              );
+                              if (!prog || prog.reviewCount === 0) return null;
+                              const isReinforcingNow =
+                                prog.lastWasWrong ||
+                                (prog.recoveryTarget !== undefined &&
+                                  prog.recoveryTarget > 1 &&
+                                  (prog.recoveryStreak ?? 0) < prog.recoveryTarget);
+                              const target = prog.recoveryTarget ?? (prog.wrongCount >= 2 ? 3 : 2);
+                              const streak = prog.recoveryStreak ?? 0;
+
+                              return (
+                                <span
+                                  className={`text-[11px] font-medium tabular-nums truncate ${
+                                    isReinforcingNow ? 'text-amber-700' : 'text-zinc-500'
+                                  }`}
+                                >
+                                  Lật {prog.reviewCount}
+                                  {prog.wrongCount > 0 && ` · Sai ${prog.wrongCount}`}
+                                  {isReinforcingNow && ` · Củng cố ${streak}/${target}`}
+                                </span>
+                              );
+                            })()}
                           </div>
                           {isQuestionTTSActive ? (
                             <button
@@ -1821,6 +1867,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                 );
                 const hadFirstAttemptMistake = wrongAttempts.length > 0;
                 const countsAsCleanCorrect = isCorrect && !hadFirstAttemptMistake;
+                const policy = getQuestionMasteryPolicy(existingProgress, countsAsCleanCorrect);
+                const isRecoveringFromPastMistake =
+                  countsAsCleanCorrect && !policy.canMasterNow;
 
                 const levels: Array<{
                   level: MemoryLevel;
@@ -1843,13 +1892,13 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                   {
                     level: 3,
                     title: '3 · Khá nhớ',
-                    disabled: !countsAsCleanCorrect,
+                    disabled: policy.maxAllowedLevel < 3,
                     tone: 'border-sky-300 bg-sky-50/70 hover:bg-sky-100 text-sky-700',
                   },
                   {
                     level: 4,
                     title: '4 · Đã thuộc',
-                    disabled: !countsAsCleanCorrect,
+                    disabled: policy.maxAllowedLevel < 4,
                     tone: 'border-green-300 bg-green-50/70 hover:bg-green-100 text-green-700',
                   },
                 ];
@@ -1861,27 +1910,33 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                     transition={{ duration: 0.2, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
                     className="mt-4 pt-3.5 border-t border-zinc-200 pb-4"
                   >
-                    <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <span
                         className={`font-bold text-xs sm:text-sm ${
-                          countsAsCleanCorrect
+                          countsAsCleanCorrect && policy.canMasterNow
                             ? 'text-emerald-600'
                             : isCorrect
                             ? 'text-amber-700'
                             : 'text-red-600'
                         }`}
                       >
-                        {countsAsCleanCorrect
-                          ? 'Đúng'
-                          : isCorrect
-                          ? 'Đúng ở lần 2 · Ưu tiên ôn lại'
-                          : 'Chưa đúng'}
+                        {!countsAsCleanCorrect
+                          ? isCorrect
+                            ? 'Đúng ở lần 2 · Ưu tiên ôn lại'
+                            : 'Chưa đúng'
+                          : isRecoveringFromPastMistake
+                          ? `Đúng lại · Củng cố ${policy.nextStreak}/${policy.nextTarget}`
+                          : 'Đúng'}
                       </span>
-                      {!countsAsCleanCorrect && (
+                      {!countsAsCleanCorrect ? (
                         <span className="text-[11px] font-medium text-zinc-500">
-                          Chỉ mở mức 1–2 cho câu hay nhầm
+                          Chỉ mở mức 1–2 · Cần {policy.nextTarget} lần đúng liên tiếp để thuộc
                         </span>
-                      )}
+                      ) : isRecoveringFromPastMistake ? (
+                        <span className="text-[11px] font-medium text-amber-700">
+                          Từng sai trước đó · Chưa tính thuộc ngay
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1893,7 +1948,9 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                           settings
                         );
                         const intervalText =
-                          item.level === 1
+                          item.level === 4 && isRecoveringFromPastMistake
+                            ? `Mở sau ${policy.nextTarget - policy.nextStreak} lần đúng`
+                            : item.level === 1
                             ? `Lặp lại · ${formatIntervalLabel(preview.intervalMinutes)}`
                             : formatIntervalLabel(preview.intervalMinutes);
 
@@ -1905,7 +1962,7 @@ export default function Quiz({ chapter, onBack, studySession, onProgressUpdated 
                             onClick={() => handleRateQuestion(item.level)}
                             className={`text-left px-3 py-2.5 min-h-[54px] rounded-xl border transition-all duration-150 ease-out active:scale-[0.98] cursor-pointer select-none ${
                               item.disabled
-                                ? 'border-zinc-200 bg-zinc-50 text-zinc-400 opacity-45 cursor-not-allowed'
+                                ? 'border-zinc-200 bg-zinc-50 text-zinc-400 opacity-50 cursor-not-allowed'
                                 : item.tone
                             }`}
                           >

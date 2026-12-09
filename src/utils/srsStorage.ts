@@ -153,6 +153,74 @@ export function previewNextIntervalMinutes(
   };
 }
 
+export interface MasteryPolicyResult {
+  nextStreak: number;
+  nextTarget: number;
+  canMasterNow: boolean;
+  maxAllowedLevel: MemoryLevel;
+}
+
+export function getQuestionMasteryPolicy(
+  prev: QuestionProgress | undefined,
+  isCleanCorrect: boolean
+): MasteryPolicyResult {
+  const existingTarget = prev
+    ? prev.recoveryTarget !== undefined
+      ? prev.recoveryTarget
+      : prev.lastWasWrong || (prev.lastLevel < 4 && prev.wrongCount > 0)
+      ? prev.wrongCount >= 2
+        ? 3
+        : 2
+      : 1
+    : 1;
+
+  if (!isCleanCorrect) {
+    const nextWrongCount = (prev?.wrongCount || 0) + 1;
+    const nextTarget = nextWrongCount >= 2 ? 3 : 2;
+    return {
+      nextStreak: 0,
+      nextTarget,
+      canMasterNow: false,
+      maxAllowedLevel: 2,
+    };
+  }
+
+  if (existingTarget <= 1) {
+    return {
+      nextStreak: 1,
+      nextTarget: 1,
+      canMasterNow: true,
+      maxAllowedLevel: 4,
+    };
+  }
+
+  const prevStreak = prev?.recoveryStreak ?? 0;
+  const nextStreak = Math.min(existingTarget, prevStreak + 1);
+  const canMasterNow = nextStreak >= existingTarget;
+
+  return {
+    nextStreak,
+    nextTarget: existingTarget,
+    canMasterNow,
+    maxAllowedLevel: canMasterNow ? 4 : 3,
+  };
+}
+
+export function isQuestionMastered(p: QuestionProgress | undefined): boolean {
+  if (!p) return false;
+  if (p.lastWasWrong || p.lastLevel !== 4) return false;
+  if (p.recoveryTarget !== undefined && p.recoveryTarget > 1) {
+    return (p.recoveryStreak ?? 0) >= p.recoveryTarget;
+  }
+  return true;
+}
+
+export function isQuestionReinforcing(p: QuestionProgress | undefined): boolean {
+  if (!p) return false;
+  if (isQuestionMastered(p)) return false;
+  return Boolean(p.lastWasWrong || p.wrongCount > 0 || (p.recoveryTarget ?? 1) > 1);
+}
+
 export function recordQuestionReview(
   chapterId: number,
   questionId: number | string,
@@ -165,12 +233,20 @@ export function recordQuestionReview(
   const prev = map[key];
   const settings = getScheduleSettings();
 
+  const policy = getQuestionMasteryPolicy(prev, isCorrect);
+
   // Nếu trả lời sai, mức tối đa ghi nhận là 2 (nếu user chọn 3/4 sẽ hạ xuống 1)
-  const effectiveLevel: MemoryLevel = !isCorrect && chosenLevel > 2 ? 1 : chosenLevel;
+  // Nếu từng sai trước đó và chưa đủ chuỗi đúng liên tiếp, khóa tối đa ở mức 3 (chưa tính thuộc)
+  const clampedChosen: MemoryLevel =
+    !isCorrect && chosenLevel > 2
+      ? 1
+      : chosenLevel > policy.maxAllowedLevel
+      ? policy.maxAllowedLevel
+      : chosenLevel;
 
   const { intervalMinutes, consecutiveMastered } = previewNextIntervalMinutes(
     prev,
-    effectiveLevel,
+    clampedChosen,
     isCorrect,
     settings
   );
@@ -179,15 +255,17 @@ export function recordQuestionReview(
     questionKey: key,
     chapterId,
     questionId,
-    lastLevel: effectiveLevel,
+    lastLevel: clampedChosen,
     reviewCount: (prev?.reviewCount || 0) + 1,
     correctCount: (prev?.correctCount || 0) + (isCorrect ? 1 : 0),
     wrongCount: (prev?.wrongCount || 0) + (isCorrect ? 0 : 1),
-    consecutiveMastered,
+    consecutiveMastered: policy.canMasterNow ? consecutiveMastered : 0,
     lastReviewedAt: now,
     nextReviewAt: now + intervalMinutes * 60 * 1000,
     intervalMinutes,
     lastWasWrong: !isCorrect,
+    recoveryStreak: policy.nextStreak,
+    recoveryTarget: policy.nextTarget,
   };
 
   map[key] = updated;
@@ -213,6 +291,8 @@ export function getChapterStats(chapter: Chapter, now = Date.now()): ChapterStat
     mastered: 0,
     due: 0,
     wrong: 0,
+    reinforcing: 0,
+    totalReviews: 0,
     level1: 0,
     level2: 0,
     level3: 0,
@@ -226,6 +306,8 @@ export function getChapterStats(chapter: Chapter, now = Date.now()): ChapterStat
       return;
     }
 
+    stats.totalReviews += p.reviewCount || 0;
+
     if (p.lastLevel === 1) stats.level1++;
     else if (p.lastLevel === 2) stats.level2++;
     else if (p.lastLevel === 3) stats.level3++;
@@ -235,8 +317,11 @@ export function getChapterStats(chapter: Chapter, now = Date.now()): ChapterStat
       stats.wrong++;
     }
 
-    const isMastered = p.lastLevel === 4 && !p.lastWasWrong;
-    if (isMastered) {
+    if (isQuestionReinforcing(p)) {
+      stats.reinforcing++;
+    }
+
+    if (isQuestionMastered(p)) {
       stats.mastered++;
     } else {
       stats.unmastered++;
@@ -260,6 +345,8 @@ export function getSessionModeLabel(mode: SessionMode, isTopic = false): string 
       return 'Câu chưa học';
     case 'unmastered':
       return 'Câu chưa thuộc';
+    case 'reinforcing':
+      return 'Từng sai · Cần củng cố';
     case 'wrong':
       return 'Câu trả lời sai';
     case 'level1':
@@ -336,9 +423,22 @@ export function buildSessionQuestions(
 
   if (mode === 'unmastered') {
     return withProg
-      .filter(({ p }) => p && (p.lastLevel < 4 || p.lastWasWrong))
+      .filter(({ p }) => p && !isQuestionMastered(p))
       .sort((a, b) => {
         if (a.p!.lastLevel !== b.p!.lastLevel) return a.p!.lastLevel - b.p!.lastLevel;
+        return a.p!.nextReviewAt - b.p!.nextReviewAt;
+      })
+      .map(({ q }) => q);
+  }
+
+  if (mode === 'reinforcing') {
+    return withProg
+      .filter(({ p }) => isQuestionReinforcing(p))
+      .sort((a, b) => {
+        if (a.p!.lastWasWrong !== b.p!.lastWasWrong) return a.p!.lastWasWrong ? -1 : 1;
+        if (a.p!.wrongCount !== b.p!.wrongCount) return b.p!.wrongCount - a.p!.wrongCount;
+        const streakDiff = (a.p!.recoveryStreak ?? 0) - (b.p!.recoveryStreak ?? 0);
+        if (streakDiff !== 0) return streakDiff;
         return a.p!.nextReviewAt - b.p!.nextReviewAt;
       })
       .map(({ q }) => q);

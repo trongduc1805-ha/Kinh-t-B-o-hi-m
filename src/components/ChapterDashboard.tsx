@@ -193,7 +193,9 @@ export default function ChapterDashboard({
   }> = [
     { mode: 'due', title: 'Câu đến hạn ôn', count: stats.due, tone: 'blue' },
     { mode: 'unseen', title: 'Câu chưa học', count: stats.unseen, tone: 'amber' },
-    { mode: 'wrong', title: 'Câu trả lời sai', count: stats.wrong, tone: 'red' },
+    { mode: 'wrong', title: 'Vừa trả lời sai', count: stats.wrong, tone: 'red' },
+    { mode: 'reinforcing', title: 'Từng sai · Cần củng cố', count: stats.reinforcing, tone: 'amber' },
+    { mode: 'unmastered', title: 'Câu chưa thuộc', count: stats.unmastered, tone: 'amber' },
     {
       mode: 'all',
       title: chapter.isTopic
@@ -306,6 +308,19 @@ export default function ChapterDashboard({
             style={{ width: `${Math.max(0, Math.min(100 - masteredPct, unmasteredPct))}%` }}
           />
         </div>
+
+        {stats.totalReviews > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-zinc-500 tabular-nums">
+            <span>
+              Tổng lượt lật: <strong className="font-semibold text-zinc-800">{stats.totalReviews}</strong>
+            </span>
+            {stats.reinforcing > 0 && (
+              <span className="text-amber-700 font-medium">
+                {stats.reinforcing} câu từng sai cần đúng liên tiếp để thuộc hẳn
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Primary Action Section */}
